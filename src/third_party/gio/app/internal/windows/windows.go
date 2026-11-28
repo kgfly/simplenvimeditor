@@ -382,12 +382,17 @@ const (
 	WM_SHOWWINDOW            = 0x0018
 	WM_SIZE                  = 0x0005
 	WM_STYLECHANGED          = 0x007D
+	WM_SYSCHAR               = 0x0106
 	WM_SYSKEYDOWN            = 0x0104
 	WM_SYSKEYUP              = 0x0105
+	WM_SYSCOMMAND            = 0x0112
 	WM_TIMER                 = 0x0113
 	WM_UNICHAR               = 0x0109
 	WM_USER                  = 0x0400
 	WM_WINDOWPOSCHANGED      = 0x0047
+
+	// System menu command, sent in WM_SYSCOMMAND's wParam.
+	SC_KEYMENU = 0xF100
 
 	WS_CLIPCHILDREN     = 0x02000000
 	WS_CLIPSIBLINGS     = 0x04000000

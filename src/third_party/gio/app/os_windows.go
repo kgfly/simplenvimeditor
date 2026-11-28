@@ -272,6 +272,18 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 		}
 		// The message is processed.
 		return windows.TRUE
+	case windows.WM_SYSCHAR:
+		// TranslateMessage turns Alt+key into a WM_SYSCHAR. Alt is a plain
+		// modifier here (every shortcut uses it) and the key event was already
+		// delivered above, so consume the character: default processing would
+		// activate the window menu or beep.
+		return 0
+	case windows.WM_SYSCOMMAND:
+		if wParam&0xFFF0 == windows.SC_KEYMENU {
+			// The window has no menu bar; only Alt chords and the Alt key
+			// itself end up here, where default processing beeps.
+			return 0
+		}
 	case windows.WM_DPICHANGED:
 		// Windows provides a rectangle scaled for the new monitor DPI.
 		r := (*windows.Rect)(unsafe.Pointer(lParam))
