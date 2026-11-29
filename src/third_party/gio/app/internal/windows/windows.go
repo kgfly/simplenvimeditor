@@ -394,6 +394,10 @@ const (
 	// System menu command, sent in WM_SYSCOMMAND's wParam.
 	SC_KEYMENU = 0xF100
 
+	// MapVirtualKeyEx translation types.
+	MAPVK_VK_TO_VSC  = 0
+	MAPVK_VK_TO_CHAR = 2
+
 	WS_CLIPCHILDREN     = 0x02000000
 	WS_CLIPSIBLINGS     = 0x04000000
 	WS_MAXIMIZE         = 0x01000000
@@ -464,6 +468,8 @@ var (
 	_GetDC                        = user32.NewProc("GetDC")
 	_GetDpiForWindow              = user32.NewProc("GetDpiForWindow")
 	_GetKeyState                  = user32.NewProc("GetKeyState")
+	_GetKeyboardLayout            = user32.NewProc("GetKeyboardLayout")
+	_MapVirtualKeyExW             = user32.NewProc("MapVirtualKeyExW")
 	_GetMessage                   = user32.NewProc("GetMessageW")
 	_GetMessageTime               = user32.NewProc("GetMessageTime")
 	_GetMonitorInfo               = user32.NewProc("GetMonitorInfoW")
@@ -502,6 +508,7 @@ var (
 	_SetWindowPlacement           = user32.NewProc("SetWindowPlacement")
 	_SetWindowPos                 = user32.NewProc("SetWindowPos")
 	_SetWindowText                = user32.NewProc("SetWindowTextW")
+	_ToUnicodeEx                  = user32.NewProc("ToUnicodeEx")
 	_TranslateMessage             = user32.NewProc("TranslateMessage")
 	_UnregisterClass              = user32.NewProc("UnregisterClassW")
 	_UpdateWindow                 = user32.NewProc("UpdateWindow")
@@ -696,6 +703,44 @@ func GetSystemDPI() int {
 func GetKeyState(nVirtKey int32) int16 {
 	c, _, _ := _GetKeyState.Call(uintptr(nVirtKey))
 	return int16(c)
+}
+
+// KeyChar reports the printable character the active keyboard layout produces
+// for virtual key vk with only Shift held, so that the "=" key reads as "="
+// and Shift+"=" as "+" on a US layout. It reports false when the layout has no
+// character for the key.
+//
+// Only Shift goes into the translation: Alt, Ctrl, Lock and NumLock are left
+// out, because a chord is named after the bare glyph (Alt+"=" is <A-=>) and
+// feeding them in would hand back AltGr variants and control codes instead.
+func KeyChar(vk uintptr, shift bool) (rune, bool) {
+	layout, _, _ := _GetKeyboardLayout.Call(0) // layout of the calling thread
+	if layout == 0 {
+		return 0, false
+	}
+	// Leave dead keys to the text path: translating one here would consume the
+	// pending diacritic and change what the next keystroke produces.
+	if c, _, _ := _MapVirtualKeyExW.Call(vk, MAPVK_VK_TO_CHAR, layout); uint32(c)&0x80000000 != 0 {
+		return 0, false
+	}
+	scan, _, _ := _MapVirtualKeyExW.Call(vk, MAPVK_VK_TO_VSC, layout)
+	var state [256]byte
+	if shift {
+		state[VK_SHIFT] = 0x80
+	}
+	var buf [4]uint16
+	n, _, _ := _ToUnicodeEx.Call(vk, scan,
+		uintptr(unsafe.Pointer(&state[0])),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)), 0, layout)
+	if int32(n) != 1 {
+		return 0, false
+	}
+	r := rune(buf[0])
+	if r < ' ' || r == 0x7f {
+		return 0, false
+	}
+	return r, true
 }
 
 func GetMessage(m *Msg, hwnd syscall.Handle, wMsgFilterMin, wMsgFilterMax uint32) int32 {
