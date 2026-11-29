@@ -272,6 +272,18 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 		}
 		// The message is processed.
 		return windows.TRUE
+	case windows.WM_SYSCHAR:
+		// TranslateMessage turns Alt+key into a WM_SYSCHAR. Alt is a plain
+		// modifier here (every shortcut uses it) and the key event was already
+		// delivered above, so consume the character: default processing would
+		// activate the window menu or beep.
+		return 0
+	case windows.WM_SYSCOMMAND:
+		if wParam&0xFFF0 == windows.SC_KEYMENU {
+			// The window has no menu bar; only Alt chords and the Alt key
+			// itself end up here, where default processing beeps.
+			return 0
+		}
 	case windows.WM_DPICHANGED:
 		// Windows provides a rectangle scaled for the new monitor DPI.
 		r := (*windows.Rect)(unsafe.Pointer(lParam))
@@ -290,9 +302,13 @@ func windowProc(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr
 		return windows.TRUE
 	case windows.WM_KEYDOWN, windows.WM_KEYUP, windows.WM_SYSKEYDOWN, windows.WM_SYSKEYUP:
 		if n, ok := convertKeyCode(wParam); ok {
+			mods := getModifiers()
+			if mods&key.ModAlt != 0 {
+				n = altChordName(wParam, n, mods&key.ModShift != 0)
+			}
 			e := key.Event{
 				Name:      n,
-				Modifiers: getModifiers(),
+				Modifiers: mods,
 				State:     key.Press,
 			}
 			if msg == windows.WM_KEYUP || msg == windows.WM_SYSKEYUP {
@@ -1073,6 +1089,24 @@ func (w *window) Perform(acts system.Action) {
 			windows.PostMessage(w.hwnd, windows.WM_CLOSE, 0, 0)
 		}
 	})
+}
+
+// altChordName names an Alt chord after the glyph the keyboard layout shows.
+// convertKeyCode can only report the name Windows gives the virtual key:
+// VK_OEM_PLUS -- the "=" key on a US layout -- is always "+" there, and the
+// digit row is always the unshifted digit. Nvim matches <A-...> mappings on
+// the glyph, so without this Alt+= arrives as <A-+> and the "<A-+>" mapping
+// fires instead of the "<A-=>" one beside it. Ctrl chords keep their old
+// names: EncodeKey folds their case and shift away on purpose.
+func altChordName(code uintptr, n key.Name, shift bool) key.Name {
+	if len(n) != 1 || unicode.IsLetter(rune(n[0])) {
+		// Letters already arrive with their case; named keys have no glyph.
+		return n
+	}
+	if r, ok := windows.KeyChar(code, shift); ok {
+		return key.Name(r)
+	}
+	return n
 }
 
 func convertKeyCode(code uintptr) (key.Name, bool) {
