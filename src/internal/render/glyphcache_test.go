@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/kgfly/SimpleNvimEditor/internal/config"
 	"github.com/kgfly/SimpleNvimEditor/internal/uistate"
@@ -65,7 +66,7 @@ func gridSnapshot(cols, rows int) uistate.Snapshot {
 //
 // Terminal grids are highly repetitive, so shaping every cell independently
 // repeats the same expensive work tens of thousands of times per frame. The
-// cache must collapse that to one entry per distinct glyph, and the entry
+// cache must collapse that to one entry per distinct string, and the entry
 // count must not grow with the number of cells drawn.
 func TestGlyphCacheReusesRepeatedCells(t *testing.T) {
 	px := image.Pt(800, 600)
@@ -77,23 +78,67 @@ func TestGlyphCacheReusesRepeatedCells(t *testing.T) {
 
 	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	for i := 0; i < 5000; i++ {
-		cache.get(gtx, "a", white)
+		drawText(gtx, cache, i, 0, "a", white)
 	}
-	if n := len(cache.calls); n != 1 {
+	if n := len(cache.shaped); n != 1 {
 		t.Fatalf("5000 identical cells produced %d cache entries, want 1", n)
 	}
 
-	// A different color is a genuinely different drawing, so it must not
-	// reuse the previous recording.
-	cache.get(gtx, "a", color.NRGBA{R: 255, A: 255})
-	if n := len(cache.calls); n != 2 {
-		t.Errorf("same glyph in a new color gave %d entries, want 2", n)
+	// Color is applied when painting, so the shaping is shared.
+	drawText(gtx, cache, 0, 0, "a", color.NRGBA{R: 255, A: 255})
+	if n := len(cache.shaped); n != 1 {
+		t.Errorf("same glyph in a new color gave %d entries, want 1", n)
 	}
 
-	// ...and so is a different character.
-	cache.get(gtx, "b", white)
-	if n := len(cache.calls); n != 3 {
-		t.Errorf("new glyph gave %d entries, want 3", n)
+	cache.shape("b")
+	if n := len(cache.shaped); n != 2 {
+		t.Errorf("new glyph gave %d entries, want 2", n)
+	}
+}
+
+// TestGridRunIsOnePath guards the fix for terminal windows freezing while
+// output streamed: painting each cell as its own path made every frame pack
+// and stencil tens of thousands of paths. A same-highlight run that stays on
+// screen must reach the GPU as a single path, however many cells it spans,
+// while content that is new this frame is drawn per cell, since building a
+// run path that is used only once costs more than it saves.
+func TestGridRunIsOnePath(t *testing.T) {
+	px := image.Pt(800, 600)
+	fonts := testFonts(t, 1, px)
+
+	row := func(shift int) uistate.Snapshot {
+		cells := make([]uistate.Cell, 80)
+		for i := range cells {
+			cells[i] = uistate.Cell{Text: string(rune('a' + (i+shift)%26))}
+		}
+		return uistate.Snapshot{
+			Grids:  map[int]uistate.GridView{1: {ID: 1, Rows: 1, Cols: len(cells), Data: [][]uistate.Cell{cells}}},
+			Cursor: uistate.Cursor{GridID: 1},
+		}
+	}
+	frame := func(snap uistate.Snapshot) int {
+		var ops op.Ops
+		gtx := newContext(&ops, px, 1)
+		cache := newGlyphCache(gtx, fonts)
+		defer cache.finish()
+		drawGrid(gtx, fonts, cache, snap.Highlight, snap.Grids[1], image.Point{}, HoverLink{})
+		return cache.paths
+	}
+
+	for i, step := range []struct {
+		snap  uistate.Snapshot
+		paths int
+		what  string
+	}{
+		{row(0), 80, "a new run"},
+		{row(0), 1, "a run kept on screen"},
+		{row(0), 1, "a run kept on screen"},
+		{row(1), 80, "a changed run"},
+		{row(1), 1, "a run kept on screen"},
+	} {
+		if n := frame(step.snap); n != step.paths {
+			t.Errorf("frame %d: %s was painted as %d paths, want %d", i, step.what, n, step.paths)
+		}
 	}
 }
 
@@ -119,6 +164,13 @@ func rasterize(t *testing.T, px image.Point, draw func(gtx layout.Context)) *ima
 		t.Fatalf("screenshot: %v", err)
 	}
 	return img
+}
+
+// labelWidget draws txt as a standalone widget.Label at the top-left of
+// gtx's current transform: the per-cell reference the batched renderer must
+// reproduce.
+func labelWidget(gtx layout.Context, fonts Fonts, txt string, material op.CallOp) {
+	widget.Label{MaxLines: 1}.Layout(unconstrained(gtx), fonts.Shaper, fonts.Face, fonts.Size, txt, material)
 }
 
 // drawUncached reproduces the pre-cache drawing path, shaping every cell on
@@ -160,24 +212,82 @@ func drawUncached(gtx layout.Context, fonts Fonts, snap uistate.Snapshot) {
 }
 
 // TestCachedRenderMatchesUncached is the correctness proof for the glyph
-// cache: replaying a recorded glyph must produce pixel-identical output to
-// shaping every cell independently. A faster renderer that draws even
-// slightly different pixels is a regression, not an optimization.
+// cache: whether a run's glyphs share one path (runs kept on screen) or are
+// painted per cell (new content), it must draw what a label per cell draws,
+// with each glyph at the same position.
+//
+// Unlike a label, the cache does not clip each cell to its line box, and
+// glyphs sharing a path are rasterized together; either can nudge an
+// anti-aliased edge pixel by a few levels. Anything larger (a glyph moved,
+// clipped, dropped or recolored) changes pixels by far more than maxDelta.
 func TestCachedRenderMatchesUncached(t *testing.T) {
 	px := image.Pt(400, 300)
 	fonts := testFonts(t, 1, px)
-	snap := gridSnapshot(40, 15)
 
-	cached := rasterize(t, px, func(gtx layout.Context) {
-		Frame(gtx, fonts, snap)
-	})
-	uncached := rasterize(t, px, func(gtx layout.Context) {
-		drawUncached(gtx, fonts, snap)
-	})
+	for _, tc := range []struct {
+		name     string
+		snap     uistate.Snapshot
+		kept     bool // drawn in the previous frame too, so runs are batched
+		maxDelta int
+	}{
+		{"cell-runs", gridSnapshot(40, 15), true, 0},
+		{"long-runs-new", runSnapshot(40, 15), false, 8},
+		{"long-runs-kept", runSnapshot(40, 15), true, 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cached := rasterize(t, px, func(gtx layout.Context) {
+				if tc.kept {
+					var ops op.Ops
+					Frame(newContext(&ops, px, 1), fonts, tc.snap)
+				} else {
+					acquireRunPaths(nil) // forget runs kept by earlier cases
+				}
+				Frame(gtx, fonts, tc.snap)
+			})
+			uncached := rasterize(t, px, func(gtx layout.Context) {
+				drawUncached(gtx, fonts, tc.snap)
+			})
 
-	if !bytes.Equal(cached.Pix, uncached.Pix) {
-		t.Error("cached rendering differs from per-cell shaping; the cache changed what the user sees")
+			if d := maxChannelDelta(cached, uncached); d > tc.maxDelta {
+				t.Errorf("cached rendering differs from per-cell shaping by up to %d levels (allowed %d); the cache changed what the user sees", d, tc.maxDelta)
+			}
+		})
 	}
+}
+
+func maxChannelDelta(a, b *image.RGBA) int {
+	worst := 0
+	for i := range a.Pix {
+		d := int(a.Pix[i]) - int(b.Pix[i])
+		worst = max(worst, d, -d)
+	}
+	return worst
+}
+
+// runSnapshot is like gridSnapshot but with one highlight per row, so whole
+// rows are batched into shared paths, and it mixes in wide CJK and color
+// emoji (which come from fallback faces and bitmaps) to cover those too.
+// Like a real Nvim session it has opaque default colors.
+func runSnapshot(cols, rows int) uistate.Snapshot {
+	snap := gridSnapshot(cols, rows)
+	state := uistate.New()
+	state.Apply([][]interface{}{
+		{"default_colors_set", []interface{}{int64(0xd0d0d0), int64(0x101820), int64(0), int64(0), int64(0)}},
+		{"hl_attr_define", []interface{}{int64(1), map[string]interface{}{"foreground": int64(0xff8800)}, map[string]interface{}{}, []interface{}{}}},
+		{"hl_attr_define", []interface{}{int64(2), map[string]interface{}{"foreground": int64(0x00aaff), "background": int64(0x303030)}, map[string]interface{}{}, []interface{}{}}},
+	})
+	snap.Highlight = state.Snapshot().Highlight
+	data := snap.Grids[1].Data
+	for r := range data {
+		for c := range data[r] {
+			data[r][c].HlID = r % 3
+		}
+		if cols >= 8 {
+			data[r][2], data[r][3] = uistate.Cell{Text: "\u4e2d", HlID: r % 3}, uistate.Cell{HlID: r % 3}
+			data[r][5], data[r][6] = uistate.Cell{Text: "\U0001F436", HlID: r % 3}, uistate.Cell{HlID: r % 3}
+		}
+	}
+	return snap
 }
 
 // TestFrameIsDeterministic guards against the cache introducing frame-to-
