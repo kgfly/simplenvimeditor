@@ -170,6 +170,21 @@ static void closeWindow(CFTypeRef windowRef) {
 	@autoreleasepool {
 		NSWindow* window = (__bridge NSWindow *)windowRef;
 		[window performClose:nil];
+		// The closed window's final release sits in NSApp's per-event
+		// autorelease pool, which only drains once an NSEvent arrives.
+		// A programmatic close (e.g. from a dispatched block) has no such
+		// event, so the GioView would linger and DestroyEvent never fire
+		// until the user happened to move the mouse. Wake the loop.
+		NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+		                                   location:NSZeroPoint
+		                              modifierFlags:0
+		                                  timestamp:0
+		                               windowNumber:0
+		                                    context:nil
+		                                    subtype:0
+		                                      data1:0
+		                                      data2:0];
+		[NSApp postEvent:wake atStart:NO];
 	}
 }
 
