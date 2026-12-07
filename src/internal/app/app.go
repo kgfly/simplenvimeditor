@@ -103,6 +103,10 @@ type App struct {
 	// pressGrid is the grid the held button was pressed on (0 when none).
 	pressGrid int
 
+	// scrollDrag is the scrollbar the left button is holding, or nil; see
+	// scrollbar.go.
+	scrollDrag *scrollDrag
+
 	// linkPress records that a modified primary-button press was consumed
 	// to open a URL, so its drag/release events do not reach Nvim alone.
 	linkPress bool
@@ -112,11 +116,17 @@ type App struct {
 	// URL can be resolved again after every Nvim redraw.
 	hoverRow, hoverCol int
 	hovering           bool
+
+	// attention handles editor.attention_on_bell; see attention.go.
+	attention attention
 }
 
 // Options controls how the editor window starts.
 type Options struct {
 	Maximized bool
+	// Slot is the instance number to start in, 0 for the lowest free one;
+	// Run fails if it can't be taken.
+	Slot int
 	// Version is shown in the macOS "About SimpleNvimEditor" panel.
 	Version string
 }
@@ -124,7 +134,7 @@ type Options struct {
 // New creates an App that starts Nvim with the given arguments (may be empty).
 func New(cfg config.Config, nvimArgs []string, options Options) *App {
 	iconColor, numberIcon := startupIcon(os.Environ())
-	return &App{
+	a := &App{
 		cfg:        cfg,
 		nvimArgs:   append([]string(nil), nvimArgs...),
 		options:    options,
@@ -135,6 +145,8 @@ func New(cfg config.Config, nvimArgs []string, options Options) *App {
 		iconColor:  iconColor,
 		numberIcon: numberIcon,
 	}
+	a.attention.enabled = cfg.Editor.AttentionOnBell
+	return a
 }
 
 // Run drives win's event loop until the editor is done. It blocks the
@@ -156,10 +168,20 @@ func (a *App) Run(win *gioapp.Window) error {
 		Size:   unit.Sp(a.cfg.Editor.FontSize),
 	}
 
+	if a.options.Slot != 0 {
+		if err := claimRequestedSlot(a.iconColor, a.numberIcon, a.options.Slot); err != nil {
+			return err
+		}
+	}
 	if a.numberIcon {
 		color := a.iconColor
 		var slot int
-		a.iconColor, slot = claimIcon(color)
+		if a.options.Slot != 0 {
+			slot = a.options.Slot
+			a.iconColor = slotIcon(color, slot)
+		} else {
+			a.iconColor, slot = claimIcon(color)
+		}
 		a.slot.init(color, slot)
 		if a.cfg.Editor.TitlePrefix {
 			a.titlePrefix = titlePrefix(color, slot)
@@ -192,6 +214,7 @@ func (a *App) runWindow(win *gioapp.Window) (bool, error) {
 		switch e := win.Event().(type) {
 		case gioapp.ViewEvent:
 			a.view = e
+			a.attention.setView(e)
 			setWindowIcon(e, a.iconColor)
 			if e.Valid() {
 				// These hooks patch the native window, which has to
@@ -208,6 +231,8 @@ func (a *App) runWindow(win *gioapp.Window) (bool, error) {
 					installAppMenu(a.options.Version)
 				})
 			}
+		case gioapp.ConfigEvent:
+			a.attention.setFocused(e.Config.Focused)
 		case gioapp.DestroyEvent:
 			return a.quit(), e.Err
 		case gioapp.FrameEvent:
@@ -265,7 +290,11 @@ func (a *App) layout(gtx layout.Context) {
 		}
 	}
 
-	render.Frame(gtx, a.fonts, snap, a.hoveredLink(snap))
+	opts := render.FrameOptions{Hover: a.hoveredLink(snap), Scrollbars: a.scrollbars(snap)}
+	if a.scrollDrag != nil {
+		opts.ActiveScrollbar = a.scrollDrag.bar.GridID
+	}
+	render.FrameWith(gtx, a.fonts, snap, opts)
 }
 
 func (a *App) syncGuiFont(guiFont string) {
@@ -534,6 +563,9 @@ func (a *App) onPointer(e pointer.Event) {
 	// the window placements to find the correct grid and translate to
 	// grid-relative coordinates so Nvim routes the event properly.
 	snap := a.state.Snapshot()
+	if e.Kind != pointer.Scroll && a.onScrollbarPointer(e, snap) {
+		return
+	}
 	grid, gridRow, gridCol := 1, row, col
 	if g, gr, gc, ok := uistate.HitTest(snap.Windows, row, col); ok {
 		grid, gridRow, gridCol = g, gr, gc
@@ -585,6 +617,10 @@ func (a *App) syncSize(size image.Point) {
 		return
 	}
 	cols, rows := size.X/cw, size.Y/ch
+	if a.cfg.Editor.Scrollbar {
+		// Leave a column past the grid for the rightmost window's scrollbar.
+		cols--
+	}
 	if cols < 1 {
 		cols = 1
 	}
@@ -616,7 +652,11 @@ func (a *App) startNvim() {
 	}
 	a.proc = proc
 	a.installSlotCmd()
+	a.installRowViews()
 	go a.pumpRedraw()
+	if a.attention.enabled {
+		go a.flushBells()
+	}
 }
 
 // pumpRedraw applies every `redraw` batch Nvim sends to the state model and
@@ -628,6 +668,9 @@ func (a *App) pumpRedraw() {
 	for batch := range a.proc.Redraw {
 		if a.state.Apply(batch) {
 			a.invalidate()
+		}
+		if a.state.TakeBell() {
+			a.attention.bell()
 		}
 	}
 	// Nvim exited (e.g. :q, :qa, :wq) — close the Gio window so the

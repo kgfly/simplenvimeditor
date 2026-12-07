@@ -15,10 +15,12 @@ import (
 type State struct {
 	mu sync.RWMutex
 
-	grids   map[int]*Grid
-	windows *WindowSet
-	hl      *HighlightTable
-	cursor  Cursor
+	grids     map[int]*Grid
+	windows   *WindowSet
+	viewports map[int]Viewport // keyed by grid id
+	rowViews  map[int]RowView  // keyed by window handle
+	hl        *HighlightTable
+	cursor    Cursor
 
 	title   string
 	guiFont string
@@ -27,14 +29,18 @@ type State struct {
 	modeIdx   int
 	modeInfos []ModeInfo
 	busy      bool
+
+	// bell records a bell or visual_bell event not yet taken by TakeBell.
+	bell bool
 }
 
 // New returns an empty State, ready to receive redraw batches.
 func New() *State {
 	return &State{
-		grids:   make(map[int]*Grid),
-		windows: newWindowSet(),
-		hl:      newHighlightTable(),
+		grids:     make(map[int]*Grid),
+		windows:   newWindowSet(),
+		viewports: make(map[int]Viewport),
+		hl:        newHighlightTable(),
 	}
 }
 
@@ -77,6 +83,8 @@ func (s *State) Apply(batch [][]interface{}) bool {
 			s.applyWinHide(args)
 		case "win_close":
 			s.applyWinClose(args)
+		case "win_viewport":
+			s.applyWinViewport(args)
 		case "msg_set_pos":
 			s.applyMsgSetPos(args)
 		case "default_colors_set":
@@ -95,9 +103,11 @@ func (s *State) Apply(batch [][]interface{}) bool {
 			s.busy = true
 		case "busy_stop":
 			s.busy = false
+		case "bell", "visual_bell":
+			s.bell = true
 		default:
 			// Unhandled events (popupmenu_*, cmdline_*, tabline_update,
-			// msg_showcmd, win_viewport, ...) are intentionally ignored in
+			// msg_showcmd, ...) are intentionally ignored in
 			// this phase; see IMPLEMENTATION_PLAN.md for the roadmap.
 			// msg_set_pos IS handled above: without ext_cmdline/ext_messages,
 			// Nvim still routes the command line and messages through their
@@ -124,6 +134,8 @@ func (s *State) gridLocked(id int) *Grid {
 type Snapshot struct {
 	Grids     map[int]GridView
 	Windows   []Placement
+	Viewports map[int]Viewport // keyed by grid id
+	RowViews  map[int]RowView  // keyed by window handle
 	Highlight HighlightView
 	Cursor    Cursor
 	Title     string
@@ -145,9 +157,16 @@ func (s *State) Snapshot() Snapshot {
 		grids[id] = g.view()
 	}
 
+	viewports := make(map[int]Viewport, len(s.viewports))
+	for id, v := range s.viewports {
+		viewports[id] = v
+	}
+
 	return Snapshot{
 		Grids:     grids,
 		Windows:   s.windows.ordered(),
+		Viewports: viewports,
+		RowViews:  s.rowViews,
 		Highlight: s.hl.view(),
 		Cursor:    s.cursor,
 		Title:     s.title,
@@ -156,6 +175,15 @@ func (s *State) Snapshot() Snapshot {
 		ModeInfos: append([]ModeInfo(nil), s.modeInfos...),
 		Busy:      s.busy,
 	}
+}
+
+// TakeBell reports whether Nvim has rung the bell since the last call.
+func (s *State) TakeBell() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rang := s.bell
+	s.bell = false
+	return rang
 }
 
 // GuiFont returns the latest guifont value reported by Nvim.

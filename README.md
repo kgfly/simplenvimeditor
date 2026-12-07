@@ -1,4 +1,4 @@
-# SimpleNvimEditor
+# Simple Nvim Editor
 
 A simple, fast, native Neovim GUI written in [Go](https://go.dev/), using the
 [Gio](https://gioui.org) UI toolkit with a minimalist design.
@@ -15,6 +15,13 @@ features.
 - **Easy-to-find windows.** An innotative, color-grouped, numbered Dock and taskbar icons help
   you pick out the right instance when you have many editors open. See
   [Dock and taskbar icon color](#dock-and-taskbar-icon-color).
+- **Know when your AI agent is done.** Run Copilot CLI, Claude Code, or
+  another agent in a `:terminal` and switch to other work. When the agent
+  finishes or needs an answer, the Dock icon keeps bouncing with a badge
+  (macOS), the taskbar button flashes (Windows), or the window is marked
+  urgent (Linux) until you come back. This works through tmux and ssh too, and
+  the included [agent-bell.py](tools/agent-bell/agent-bell.py) hook script
+  works on all three OSes. See [Agent bell setup](docs/agent-bell-setup.md).
 - **Native, cross-platform rendering.** Gio draws the window on macOS, Linux,
   and Windows with GPU acceleration and Nerd Font support.
 - **Accurate editor layout.** Multigrid rendering places splits and floating
@@ -25,15 +32,16 @@ features.
   (macOS) or Ctrl-click (Linux and Windows) visible HTTP and HTTPS links to
   open them in your browser.
 - **Simple configuration.** An optional `config.toml` lets you choose your font
-  and Neovim launch settings.
+  and Neovim launch settings, or turn on an optional per-window
+  [scrollbar](#scrollbar).
 - **More ways to work.** Run a terminal with
   `simplenvim --maximized -- -c term -c startinsert`, or use Neovim's diff mode
   as a GUI diff tool.
 
 No bundled plugin marketplace or telemetry: just a focused home for Neovim.
 
-## Typical Usage
-### Text Editor
+## Typical usage
+### Text editor
 ![image](./docs/images/text-editor.jpg)
 
 ### IDE
@@ -47,7 +55,7 @@ No bundled plugin marketplace or telemetry: just a focused home for Neovim.
 ### Diff tool
 ![image](./docs/images/diff-tool.jpg)
 
-### Github PR Review Tool 
+### Github PR review tool 
 (With gh cli and https://github.com/kgfly/gh.nvim)
 ![image](./docs/images/git-pr-review.jpg)
 
@@ -130,6 +138,9 @@ font_size = 14
 font_family = "monospace"  # set to your preferred font, e.g. "Hack Nerd Font Mono"
 alt_is_meta = true         # send Alt/Option chords to Nvim as <A-...>
 title_prefix = false       # prefix the window title with color + number, e.g. "re1 "
+scrollbar = false          # per-window scrollbar: click to jump, drag to scroll
+scrollbar_width = 0        # scrollbar width in points; 0 = automatic
+attention_on_bell = false  # bounce/flash the Dock/taskbar icon on a bell while unfocused
 
 [nvim]
 command = "nvim"           # path or PATH-resolved name
@@ -148,6 +159,74 @@ if you would rather type composed characters than use Option as Meta.
 
 On Linux and Windows, Alt is already a pure command modifier and never
 produces text, so this setting has no effect there.
+
+### `scrollbar`
+
+Set `scrollbar = true` to draw a thin scrollbar at the right edge of every
+Neovim window whose content doesn't fit. That includes splits, file trees,
+and terminal buffers. A vertical or horizontal split gets one bar per
+window. The bar measures screen rows, so a wrapped line taller than the
+window (even a one-line file) gets a bar and can be scrolled through. For
+buffers over about 1 MB, or with Neovim older than 0.10, it measures lines
+instead.
+
+- Click the track to jump to that position.
+- Drag the thumb to scroll.
+- Dragging a terminal that's in Terminal mode switches it to Normal mode so
+  the view can move.
+
+The bar never covers text: it sits in the column just right of its window,
+which is the split's vertical separator or, for the rightmost window, a
+column reserved at the right edge of the editor while the setting is on.
+Its colors come from your color scheme. Mouse clicks on the bar go to the
+scrollbar and never reach Neovim (including the separator under it).
+Floating windows don't get a bar. The default is `false`.
+
+`scrollbar_width` sets the bar's width in points (pixels on a standard
+display, two pixels each on a Retina/2x one). It can't exceed one
+character cell, so larger values are capped. When it's left out or set
+to `0`, the bar is two thirds of a cell wide and follows the font size.
+With the default font at size 14 that's 5 px on a standard display and
+11 px on a Retina one.
+
+### `attention_on_bell`
+
+Set `attention_on_bell = true` to have the window ask for attention when
+Neovim rings the bell while the window isn't focused. The typical use is
+an AI coding agent (Copilot CLI, Claude Code, and similar) running in a
+`:terminal`: when the agent finishes a task it rings the terminal bell
+(`\a`), and you see it even if you're working in another app. The default
+is `false`.
+
+| OS | What happens | When it stops |
+|---|---|---|
+| macOS | The Dock icon keeps bouncing and shows a `●` badge | Both stop when you switch to the window |
+| Windows | The taskbar button flashes, then stays highlighted | When the window comes to the foreground |
+| Linux (X11) | The window is marked urgent (taskbar or dock highlight, depending on the desktop) | When you focus the window |
+| Linux (Wayland) | An xdg-activation request; most compositors highlight the window | Compositor-defined, usually when you focus it |
+
+Nothing happens while the window is focused, since you can already see it.
+
+**Neovim must pass terminal bells through.** Neovim's default is
+`belloff=all`, which drops every bell. Remove `term` from it, for
+example in `init.lua`:
+
+```lua
+vim.opt.belloff = "backspace,cursor,complete,copy,ctrlg,error,esc,ex,hangul,lang,mess,showmatch,operator,register,shell,spell,wildmode"
+```
+
+Any non-terminal bell that `belloff` lets through (for example `error`)
+also triggers attention. Neovim older than 0.11 ignores `belloff` for
+terminal bells and always passes them through.
+
+**The program in the terminal must ring the bell.** AI agent CLIs need
+a task-done hook for that. [agent-bell.py](tools/agent-bell/agent-bell.py)
+is a hook script that rings the agent's terminal bell on macOS, Linux,
+and Windows. It also works through tmux and ssh. See
+[Agent bell setup](docs/agent-bell-setup.md) for the full guide:
+installing the script, hooks for Copilot CLI, Claude Code, code-puppy,
+and OpenAI Codex, tmux and ssh, optionally flashing the Neovim tab and tmux
+window that hold the agent, and troubleshooting.
 
 ## Command-line arguments
 
@@ -215,14 +294,22 @@ brown, `bk` black, `wh` white and `gy` gray. Editors without
 OS shows the window title, such as the taskbar, Alt-Tab and Mission Control.
 
 To change the number of a running editor, run `:Simplenvimslot <n>` in it,
-e.g. `:Simplenvimslot 4` (or any unique prefix, such as `:Simp 4`). The
-number must be 1 to 99. The icon and title prefix switch to the new
+e.g. `:Simplenvimslot 4` The number must be 1 to 99. The icon and title prefix switch to the new
 number, the color stays the same, and the old number is freed right away. A number another editor of the same color already uses is refused.
 `:Simplenvimslot` alone shows the current number and the free ones (runs
 shortened, e.g. `1 2 4-99`), and Tab after `:Simplenvimslot ` completes the
 free numbers. Editors without `SIMPLENVIM_BG_*` aren't numbered, so
 `:Simplenvimslot` only reports that. If your own config already defines
 `:Simplenvimslot`, yours is kept.
+
+To start an editor with a given number, pass `--slot <n>`. If another editor
+of the same color already has that number, it exits with an error instead of
+opening. `--check-slot <n>` only checks: it exits 0 if `--slot <n>` would
+succeed now, else prints why and exits 1. Both need `SIMPLENVIM_BG_*` set:
+
+```sh
+SIMPLENVIM_BG_RED=1 simplenvim --slot 4 ~/test.txt
+```
 
 Platform notes:
 
@@ -237,15 +324,6 @@ Platform notes:
   xfce4-panel and IceWM show it even without the package. On Wayland an open
   window's app ID can't change, so `:Simplenvimslot` changes only the title
   prefix there. On FreeBSD and OpenBSD editors aren't numbered.
-
-## Versioning Rule
-For v"X.Y.Z":
-
-Z: bug fix. And Z does not bump Y.
-
-Y: normal feature update.
-
-X: major feature update else it gets bumped every 10 Y.
 
 ## Reporting issues
 

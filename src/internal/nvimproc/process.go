@@ -95,6 +95,16 @@ type Process struct {
 	// resizeFn, when non-nil, replaces the TryResizeUI round trip. Only
 	// tests set it; see applyResize.
 	resizeFn func(cols, rows int)
+
+	// scrollMu guards pendingScroll: window handle -> latest requested
+	// topline not yet sent. A scrollbar drag coalesces like a resize; see
+	// ScrollWindow.
+	scrollMu      sync.Mutex
+	pendingScroll map[int]scrollTarget
+
+	// scrollFn, when non-nil, replaces the Lua round trip. Only tests set
+	// it; see applyScroll.
+	scrollFn func(win, topline int, rows bool)
 }
 
 // Spawn starts `command --embed [extraArgs...] [nvimArgs...]` as a child
@@ -283,6 +293,17 @@ func (p *Process) HandleRequest(method string, fn interface{}) error {
 // rpcrequest. It goes through slow because Nvim defers it at a prompt.
 func (p *Process) ExecLua(code string) {
 	p.slow.push(func() { _ = p.Nvim.ExecLua(code, nil, p.Nvim.ChannelID()) })
+}
+
+// FlushUI makes Nvim send the UI events it is holding back. A bell rung by
+// a :terminal job with no other output (an agent's stop hook printing
+// `\a`) is buffered until the next screen update, which may never come
+// while the user is away. Replying to any request flushes that buffer
+// first, and nvim_get_mode is a "fast" request Nvim answers immediately,
+// even at a prompt, without touching input or redrawing. It blocks until
+// Nvim replies, so callers own the goroutine it runs on.
+func (p *Process) FlushUI() {
+	_, _ = p.Nvim.Mode()
 }
 
 // vimEscape quotes path for use inside a Vim command line by deferring to

@@ -16,14 +16,25 @@ builds are wired up). Every `go` command below assumes you've `cd`ed into
 `src/` first.
 
 **Patched Gio:** `src/go.mod` replaces `gioui.org` with a copy of Gio v0.10.3
-in [`src/third_party/gio`](../src/third_party/gio), carrying one fix that
-upstream doesn't have yet: in `app/os_wayland.go`, `gio_onKeyboardModifiers`
+in [`src/third_party/gio`](../src/third_party/gio), carrying three fixes that
+upstream doesn't have yet. In `app/os_windows.go`, `WM_SYSCHAR` and
+`WM_SYSCOMMAND`/`SC_KEYMENU` are consumed instead of falling through to
+`DefWindowProc`: `TranslateMessage` turns every Alt chord into a `WM_SYSCHAR`,
+and default processing answers it with the system alert sound (the beep heard
+on Alt+v to split) or with an activation of the window menu, which does not
+exist here because Alt is a plain modifier. Also in `app/os_windows.go`,
+`altChordName` asks the keyboard layout for the glyph an Alt chord is named
+after (`MapVirtualKeyEx`/`ToUnicodeEx`, via `app/internal/windows.KeyChar`),
+because the virtual-key table only knows unshifted names: the `=` key is
+`VK_OEM_PLUS`, which was always reported as `+`, so Alt+= (next tmux window)
+arrived as `<A-+>` and ran the Alt+Shift+= mapping (move tmux window right)
+instead. In `app/os_wayland.go`, `gio_onKeyboardModifiers`
 passes the Wayland layout `group` only as xkb's locked layout. Upstream passes
 it in all three slots, which selects the wrong keyboard layout on keymaps with
 three or more layouts (for example, typing `mmm` showed non-English text over
 TeamViewer to a Wayland host). To upgrade Gio, copy the new module version
-from `$(go env GOMODCACHE)/gioui.org@vX.Y.Z` over this directory, re-apply that
-patch, and bump the `require` line in `go.mod`.
+from `$(go env GOMODCACHE)/gioui.org@vX.Y.Z` over this directory, re-apply those
+patches, and bump the `require` line in `go.mod`.
 
 ## Prerequisites (all platforms)
 
@@ -437,6 +448,15 @@ or right-click → Open on first launch, Windows needs *More info* →
 Publishing to winget, Homebrew, AUR, and apt/rpm repos is **not** wired
 up, since each needs secrets and external accounts that don't exist yet.
 `ci-cd-setup.md` §7 has the recipes for when that changes.
+
+## Versioning Rule
+For v"X.Y.Z":
+
+Z: bug fix. And Z does not bump Y.
+
+Y: normal feature update.
+
+X: major feature update else it gets bumped every 10 Y.
 
 ## Troubleshooting
 
