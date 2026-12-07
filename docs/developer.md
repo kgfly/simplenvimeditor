@@ -72,6 +72,20 @@ sudo pacman -S --needed pkgconf libx11 libxkbcommon libxkbcommon-x11 \
     libxcursor libxfixes wayland mesa vulkan-icd-loader
 ```
 
+If the runtime libraries are present but you cannot install `-dev` packages
+(no root, locked-down machine, ...), the same headers can be set up per-user
+without touching system files:
+
+```sh
+./scripts/setup-linux-deps.sh
+```
+
+It downloads the Debian/Ubuntu `-dev` packages with `apt-get download`,
+extracts them under `~/.local/lib/simplenvim-deps`, and installs a small
+`pkg-config` wrapper in `~/.local/bin` that points at that tree. That
+directory must come before `/usr/bin` on `PATH`; re-run the script after a
+distro upgrade to refresh the headers.
+
 You do **not** need a display server to *build*; you only need one to *run*
 the GUI (a normal desktop session, or Wayland/X11 over SSH forwarding, or a
 virtual display like Xvfb for headless testing).
