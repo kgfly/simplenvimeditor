@@ -141,6 +141,7 @@ title_prefix = false       # prefix the window title with color + number, e.g. "
 scrollbar = false          # per-window scrollbar: click to jump, drag to scroll
 scrollbar_width = 0        # scrollbar width in points; 0 = automatic
 attention_on_bell = false  # bounce/flash the Dock/taskbar icon on a bell while unfocused
+always_notify = false     # allow explicit Dock/taskbar alerts even while focused
 
 [nvim]
 command = "nvim"           # path or PATH-resolved name
@@ -205,8 +206,6 @@ is `false`.
 | Linux (X11) | The window is marked urgent (taskbar or dock highlight, depending on the desktop) | When you focus the window |
 | Linux (Wayland) | An xdg-activation request; most compositors highlight the window | Compositor-defined, usually when you focus it |
 
-Nothing happens while the window is focused, since you can already see it.
-
 **Neovim must pass terminal bells through.** Neovim's default is
 `belloff=all`, which drops every bell. Remove `term` from it, for
 example in `init.lua`:
@@ -227,6 +226,22 @@ and Windows. It also works through tmux and ssh. See
 installing the script, hooks for Copilot CLI, Claude Code, code-puppy,
 and OpenAI Codex, tmux and ssh, optionally flashing the Neovim tab and tmux
 window that hold the agent, and troubleshooting.
+
+### `always_notify`
+
+Set `always_notify = true` to let your Neovim config request attention even
+while the editor is focused, for example when an agent finishes in another
+tab. The default is `false`. This is independent of `attention_on_bell`
+and does not change how ordinary bells are handled.
+
+When enabled, SimpleNvimEditor defines the Lua function
+`simplenvim_attention(true)` to raise the alert and
+`simplenvim_attention(false)` to clear it. The
+[agent bell setup](docs/agent-bell-setup.md#6-optional-flash-the-neovim-tab-and-tmux-window)
+includes a snippet that calls it on completion. On macOS, the icon hops
+inside its Dock tile while the app is active and switches to a native
+bounce when you switch away. On Windows, the taskbar button flashes.
+On Linux, whether a focused window shows an alert depends on the desktop.
 
 ## Command-line arguments
 

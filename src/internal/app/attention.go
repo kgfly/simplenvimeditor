@@ -13,16 +13,22 @@ import (
 // the window is unfocused, and whatever the OS leaves behind is cleared once
 // the window is focused again.
 //
+// With editor.always_notify, Nvim can also request attention while the window
+// is focused through the simplenvim_attention() Lua function: a config uses it
+// when an agent finishes somewhere the user can't see, such as another tab.
+// The forced request lasts until Nvim clears it or the window is refocused.
+//
 // Bells arrive on pumpRedraw's goroutine while focus and the native view
 // change on the window's event loop, hence the lock. The platform hooks
 // (requestAttention, clearAttention) are safe to call from any goroutine.
 type attention struct {
-	mu      sync.Mutex
-	enabled bool
-	focused bool
-	raised  bool
-	view    gioapp.ViewEvent
-	valid   bool // view.Valid() when it was recorded
+	mu           sync.Mutex
+	enabled      bool
+	alwaysNotify bool
+	focused      bool
+	raised       bool
+	view         gioapp.ViewEvent
+	valid        bool // view.Valid() when it was recorded
 }
 
 // setView records the native window the next request should target.
@@ -36,12 +42,15 @@ func (t *attention) setView(view gioapp.ViewEvent) {
 	}
 }
 
-// setFocused tracks window focus, clearing an outstanding request on focus.
+// setFocused tracks window focus, clearing an outstanding request when the
+// window becomes focused. ConfigEvents repeat the focus with every other
+// change (a resize), which must not clear a request forced while focused.
 func (t *attention) setFocused(focused bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	gained := focused && !t.focused
 	t.focused = focused
-	if focused && t.raised {
+	if gained && t.raised {
 		t.raised = false
 		attentionClear(t.view)
 	}
@@ -58,6 +67,22 @@ func (t *attention) bell() {
 	attentionRequest(t.view)
 }
 
+// force raises (on) or clears a request regardless of focus; see attentionLua.
+func (t *attention) force(on bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.alwaysNotify || !t.valid {
+		return
+	}
+	if on {
+		t.raised = true
+		attentionForce(t.view)
+	} else if t.raised {
+		t.raised = false
+		attentionClear(t.view)
+	}
+}
+
 // armed reports whether a bell arriving now would request attention.
 func (t *attention) armed() bool {
 	t.mu.Lock()
@@ -68,8 +93,31 @@ func (t *attention) armed() bool {
 // The platform hooks, as variables so tests can observe them.
 var (
 	attentionRequest = requestAttention
+	attentionForce   = forceAttention
 	attentionClear   = clearAttention
 )
+
+// attentionMethod is the RPC notification behind simplenvim_attention().
+const attentionMethod = "simplenvim_attention"
+
+// attentionLua defines simplenvim_attention(on) in Nvim, which raises (true)
+// or clears (false) a forced attention request. It runs with this client's
+// channel ID as its argument.
+const attentionLua = `
+local chan = ...
+function _G.simplenvim_attention(on)
+  pcall(vim.rpcnotify, chan, '` + attentionMethod + `', on and true or false)
+end
+`
+
+// installAttention serves simplenvim_attention() when always_notify is on.
+func (a *App) installAttention() {
+	if !a.attention.alwaysNotify {
+		return
+	}
+	_ = a.proc.HandleRequest(attentionMethod, func(on bool) { a.attention.force(on) })
+	a.proc.ExecLua(attentionLua)
+}
 
 // bellFlushInterval is how often flushBells asks Nvim for held-back events.
 const bellFlushInterval = 500 * time.Millisecond

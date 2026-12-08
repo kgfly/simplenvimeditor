@@ -34,6 +34,9 @@ func requestAttention(view gioapp.ViewEvent) {
 	}
 }
 
+// forceAttention is requestAttention; a focused window has nothing better.
+func forceAttention(view gioapp.ViewEvent) { requestAttention(view) }
+
 // clearAttention drops X11's urgency hints; window managers are meant to on
 // focus, but not all do. Wayland compositors clear theirs themselves.
 func clearAttention(view gioapp.ViewEvent) {

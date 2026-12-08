@@ -12,10 +12,11 @@ var procFlashWindowEx = user32.NewProc("FlashWindowEx")
 
 const (
 	flashwTray       = 0x00000002
+	flashwTimer      = 0x00000004
 	flashwTimerNoFG  = 0x0000000C
 	flashwStop       = 0x00000000
 	flashwTrayNoFG   = flashwTray | flashwTimerNoFG
-	flashwCountUntil = 0 // with FLASHW_TIMERNOFG: until the window is foreground
+	flashwCountUntil = 0 // with FLASHW_TIMERNOFG: until the window is foreground; FLASHW_TIMER: until FLASHW_STOP
 )
 
 // flashWInfo mirrors FLASHWINFO.
@@ -45,6 +46,10 @@ func flashWindow(view gioapp.ViewEvent, flags uint32) {
 // highlighted until the window comes to the foreground, when Windows
 // clears it.
 func requestAttention(view gioapp.ViewEvent) { flashWindow(view, flashwTrayNoFG) }
+
+// forceAttention flashes the taskbar button even while the window is in
+// the foreground, until clearAttention.
+func forceAttention(view gioapp.ViewEvent) { flashWindow(view, flashwTray|flashwTimer) }
 
 // clearAttention stops the flash in case focus arrived without the window
 // becoming the foreground one.

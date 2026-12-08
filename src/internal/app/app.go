@@ -121,7 +121,7 @@ type App struct {
 	hoverRow, hoverCol int
 	hovering           bool
 
-	// attention handles editor.attention_on_bell; see attention.go.
+	// attention handles editor.attention_on_bell and editor.always_notify.
 	attention attention
 }
 
@@ -150,6 +150,7 @@ func New(cfg config.Config, nvimArgs []string, options Options) *App {
 		numberIcon: numberIcon,
 	}
 	a.attention.enabled = cfg.Editor.AttentionOnBell
+	a.attention.alwaysNotify = cfg.Editor.AlwaysNotify
 	return a
 }
 
@@ -669,6 +670,7 @@ func (a *App) startNvim() {
 	if a.attention.enabled {
 		go a.flushBells()
 	}
+	a.installAttention()
 }
 
 // pumpRedraw applies every `redraw` batch Nvim sends to the state model and
