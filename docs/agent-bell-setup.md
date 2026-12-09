@@ -262,6 +262,10 @@ They use the `snv-attention` marker that `agent-bell.py` writes.
 
 ### Neovim tab number
 
+To also request a Dock or taskbar alert while the editor is focused, set
+`always_notify = true` under `[editor]` in your SimpleNvimEditor config.
+It is off by default and is not needed for tab flashing.
+
 Save this as `~/.config/nvim/plugin/snv-attention.lua`
 (`%LOCALAPPDATA%\nvim\plugin\snv-attention.lua` on Windows). It flags
 every tab other than the current one that shows the terminal that rang,
@@ -269,9 +273,18 @@ and alternates two highlights every 500 ms until you enter the tab:
 
 ```lua
 -- Flash the tab number of tabs whose :terminal rang agent-bell.py's marker,
--- until you enter the tab.
+-- until you enter the tab. With always_notify enabled, each marker also asks for
+-- attention even while its window is focused, until the flagged tabs are
+-- entered (or, for an agent in the current tab, until the next key).
 local api = vim.api
 local alerted, timer, phase = {}, nil, true
+local current_pending, gui_on = false, false
+
+local function gui_attention(on)
+  if type(_G.simplenvim_attention) ~= 'function' or (not on and not gui_on) then return end
+  gui_on = on
+  _G.simplenvim_attention(on)
+end
 
 local function set_hls()
   api.nvim_set_hl(0, 'SnvAttentionA', { fg = '#ffffff', bg = '#d70000', bold = true, default = true })
@@ -289,24 +302,29 @@ end
 local function tick()
   if any_alerted() then
     phase = not phase
-  elseif timer then
-    timer:stop()
-    timer:close()
-    timer = nil
+  else
+    if timer then
+      timer:stop()
+      timer:close()
+      timer = nil
+    end
+    if not current_pending then gui_attention(false) end
   end
   vim.cmd('redrawtabline')
 end
 
 local function alert_buf(buf)
   if not api.nvim_buf_is_valid(buf) then return end
-  local cur = api.nvim_get_current_tabpage()
+  local cur, flagged = api.nvim_get_current_tabpage(), false
   for _, tab in ipairs(api.nvim_list_tabpages()) do
     if tab ~= cur then
       for _, win in ipairs(api.nvim_tabpage_list_wins(tab)) do
-        if api.nvim_win_get_buf(win) == buf then alerted[tab] = true end
+        if api.nvim_win_get_buf(win) == buf then alerted[tab], flagged = true, true end
       end
     end
   end
+  if not flagged then current_pending = true end
+  gui_attention(true)
   if any_alerted() and not timer then
     phase = true
     timer = vim.uv.new_timer()
@@ -332,6 +350,13 @@ function _G.snv_attention_pids(pids)
   end
   return 0
 end
+
+vim.on_key(function()
+  if current_pending then
+    current_pending = false
+    vim.schedule(tick)
+  end
+end, api.nvim_create_namespace('SnvAttention'))
 
 local grp = api.nvim_create_augroup('SnvAttention', { clear = true })
 api.nvim_create_autocmd('TermRequest', {

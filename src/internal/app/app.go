@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	gioapp "gioui.org/app"
@@ -57,6 +58,9 @@ type App struct {
 	// winMu guards win, which pumpRedraw reads from its own goroutine and
 	// Run replaces when a window has to be reopened.
 	winMu sync.Mutex
+	// nvimExited is set by pumpRedraw once Nvim is gone; runWindow then
+	// closes the window from the event loop's own goroutine.
+	nvimExited atomic.Bool
 
 	cols, rows int
 	focused    bool
@@ -117,7 +121,7 @@ type App struct {
 	hoverRow, hoverCol int
 	hovering           bool
 
-	// attention handles editor.attention_on_bell; see attention.go.
+	// attention handles editor.attention_on_bell and editor.always_notify.
 	attention attention
 }
 
@@ -146,6 +150,7 @@ func New(cfg config.Config, nvimArgs []string, options Options) *App {
 		numberIcon: numberIcon,
 	}
 	a.attention.enabled = cfg.Editor.AttentionOnBell
+	a.attention.alwaysNotify = cfg.Editor.AlwaysNotify
 	return a
 }
 
@@ -210,6 +215,7 @@ func (a *App) runWindow(win *gioapp.Window) (bool, error) {
 	win.Option(windowOptions...)
 
 	var ops op.Ops
+	closing := false
 	for {
 		switch e := win.Event().(type) {
 		case gioapp.ViewEvent:
@@ -239,6 +245,13 @@ func (a *App) runWindow(win *gioapp.Window) (bool, error) {
 			gtx := gioapp.NewContext(&ops, e)
 			a.layout(gtx)
 			e.Frame(gtx.Ops)
+		}
+		if !closing && a.nvimExited.Load() {
+			// allowClose first, or the close hooks installed for
+			// Cmd+Q/Alt+F4 would veto this one too.
+			closing = true
+			allowClose()
+			win.Perform(system.ActionClose)
 		}
 	}
 }
@@ -657,6 +670,7 @@ func (a *App) startNvim() {
 	if a.attention.enabled {
 		go a.flushBells()
 	}
+	a.installAttention()
 }
 
 // pumpRedraw applies every `redraw` batch Nvim sends to the state model and
@@ -673,14 +687,14 @@ func (a *App) pumpRedraw() {
 			a.attention.bell()
 		}
 	}
-	// Nvim exited (e.g. :q, :qa, :wq) — close the Gio window so the
-	// event loop in Run returns. Without this, the window stays open
-	// and unresponsive after Nvim is gone. allowClose first, or the
-	// close hooks installed for Cmd+Q/Alt+F4 would veto this one too.
-	allowClose()
-	if win := a.window(); win != nil {
-		win.Perform(system.ActionClose)
-	}
+	// Nvim exited (e.g. :q, :qa, :wq) — have runWindow close the Gio
+	// window so the event loop in Run returns. Without this, the window
+	// stays open and unresponsive after Nvim is gone. The close itself
+	// must not happen here: on X11 and Wayland, Window.Perform runs on the
+	// calling goroutine, racing the event loop and leaving it asleep in
+	// poll. Invalidate is safe from any goroutine and wakes it everywhere.
+	a.nvimExited.Store(true)
+	a.invalidate()
 }
 
 // quitGrace is how long Nvim gets to exit after being asked to. Overrunning

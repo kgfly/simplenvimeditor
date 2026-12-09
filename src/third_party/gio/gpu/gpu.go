@@ -66,6 +66,17 @@ type renderer struct {
 	intersections packer
 	layers        packer
 	layerFBOs     fboSet
+	// stencils maps each distinct stencil to the path that draws it, so
+	// that identical stencils (e.g. repeated text glyphs) share one.
+	stencils map[stencilKey]*pathOp
+}
+
+// stencilKey identifies the contents of a path stencil: the same path, at
+// the same position relative to the same size of clip area.
+type stencilKey struct {
+	path opKey
+	size image.Point
+	off  f32.Point
 }
 
 type drawOps struct {
@@ -133,6 +144,9 @@ type pathOp struct {
 	pathVerts []byte
 	parent    *pathOp
 	place     placement
+	// shared is set when place is shared with an earlier path whose
+	// stencil is identical, so this one need not be drawn.
+	shared bool
 }
 
 type imageOp struct {
@@ -671,6 +685,11 @@ func (r *renderer) stencilClips(pathCache *opCache, ops []*pathOp) {
 	fbo := -1
 	r.pather.begin(r.packer.sizes)
 	for _, p := range ops {
+		if p.shared {
+			// Skip before switching atlas pages: beginning a pass on the
+			// page of the shared stencil would clear it.
+			continue
+		}
 		if fbo != p.place.Idx {
 			if fbo != -1 {
 				r.ctx.EndRenderPass()
@@ -787,6 +806,10 @@ func (r *renderer) packIntersections(ops []imageOp) {
 
 func (r *renderer) packStencils(pops *[]*pathOp) {
 	r.packer.clear()
+	if r.stencils == nil {
+		r.stencils = make(map[stencilKey]*pathOp)
+	}
+	clear(r.stencils)
 	ops := *pops
 	// Allocate atlas space for cover textures.
 	var i int
@@ -797,6 +820,14 @@ func (r *renderer) packStencils(pops *[]*pathOp) {
 			ops = ops[:len(ops)-1]
 			continue
 		}
+		key := stencilKey{path: p.pathKey, size: p.clip.Size(), off: p.off.Sub(f32.Point{X: float32(p.clip.Min.X), Y: float32(p.clip.Min.Y)})}
+		if q, ok := r.stencils[key]; ok {
+			p.place = q.place
+			p.shared = true
+			i++
+			continue
+		}
+		r.stencils[key] = p
 		place, ok := r.packer.add(p.clip.Size())
 		if !ok {
 			// The clip area is at most the entire screen. Hopefully no

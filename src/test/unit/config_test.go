@@ -338,17 +338,19 @@ func TestScrollbarConfig(t *testing.T) {
 	}
 }
 
-// TestAttentionOnBellConfig checks attention_on_bell is off unless asked for.
-func TestAttentionOnBellConfig(t *testing.T) {
-	if config.Default().Editor.AttentionOnBell {
-		t.Fatal("attention_on_bell should be off by default")
+func TestAttentionConfig(t *testing.T) {
+	defaults := config.Default().Editor
+	if defaults.AttentionOnBell || defaults.AlwaysNotify {
+		t.Fatal("attention_on_bell and always_notify should be off by default")
 	}
 	for _, tc := range []struct {
-		toml string
-		want bool
+		toml       string
+		bell, push bool
 	}{
-		{"[editor]\n", false},
-		{"[editor]\nattention_on_bell = true\n", true},
+		{"[editor]\n", false, false},
+		{"[editor]\nattention_on_bell = true\n", true, false},
+		{"[editor]\nalways_notify = true\n", false, true},
+		{"[editor]\nattention_on_bell = true\nalways_notify = true\n", true, true},
 	} {
 		withIsolatedConfigDir(t)
 		path, err := config.FilePath()
@@ -365,8 +367,9 @@ func TestAttentionOnBellConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() error = %v", err)
 		}
-		if cfg.Editor.AttentionOnBell != tc.want {
-			t.Errorf("%q: AttentionOnBell = %v, want %v", tc.toml, cfg.Editor.AttentionOnBell, tc.want)
+		if cfg.Editor.AttentionOnBell != tc.bell || cfg.Editor.AlwaysNotify != tc.push {
+			t.Errorf("%q: AttentionOnBell = %v, AlwaysNotify = %v; want %v, %v",
+				tc.toml, cfg.Editor.AttentionOnBell, cfg.Editor.AlwaysNotify, tc.bell, tc.push)
 		}
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"image/color"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
@@ -61,6 +60,7 @@ func FrameWith(gtx layout.Context, fonts Fonts, snap uistate.Snapshot, opts Fram
 	// One cache per frame, shared by every grid: splits and floats draw
 	// the same characters as the base grid, so they hit the same entries.
 	glyphs := newGlyphCache(gtx, fonts)
+	defer glyphs.finish()
 
 	if base, ok := snap.Grids[1]; ok {
 		drawGrid(gtx, fonts, glyphs, snap.Highlight, base, image.Pt(0, 0), hover)
@@ -115,12 +115,18 @@ func drawGrid(gtx layout.Context, fonts Fonts, glyphs *glyphCache, hv uistate.Hi
 			// laid out on, so a shaped run drifts further right with every
 			// glyph; over a long line that accumulates into whole columns of
 			// error, visibly clipping characters at run boundaries.
+			//
+			// The run's glyphs may still share a single path (see
+			// glyphCache). They are painted before the next run's background,
+			// so overhang is covered exactly as when each cell was drawn on
+			// its own.
 			for i, cell := range cells[runStart:col] {
 				if cell.Text == "" || cell.Text == " " {
 					continue
 				}
-				drawText(gtx, glyphs, x+i*cw, y, cell.Text, fg)
+				glyphs.add(x+i*cw, y, cell.Text)
 			}
+			glyphs.flush(gtx, fg)
 		}
 		if hover.Active && hover.GridID == gv.ID {
 			if hover.Row == row {
@@ -156,15 +162,13 @@ func drawHoverUnderline(gtx layout.Context, metrics Metrics, hv uistate.Highligh
 }
 
 // drawText paints one cell's text at the given top-left pixel position,
-// reusing the frame's shaped recording of that glyph.
+// reusing the frame's shaping of that text.
 func drawText(gtx layout.Context, glyphs *glyphCache, x, y int, text string, fg color.NRGBA) {
 	if text == "" {
 		return
 	}
-	call := glyphs.get(gtx, text, fg)
-	off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-	call.Add(gtx.Ops)
-	off.Pop()
+	glyphs.add(x, y, text)
+	glyphs.flush(gtx, fg)
 }
 
 // drawCursor paints a block/beam/underline cursor per the active mode's

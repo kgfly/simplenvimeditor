@@ -56,6 +56,9 @@ type EditorConfig struct {
 	// taskbar button flashes on Windows, and the window is marked urgent
 	// on Linux. Off by default.
 	AttentionOnBell bool `toml:"attention_on_bell"`
+	// AlwaysNotify lets Nvim request attention explicitly, even while the
+	// window is focused. Off by default.
+	AlwaysNotify bool `toml:"always_notify"`
 }
 
 // NvimConfig controls how the backend Nvim process is located and launched.
