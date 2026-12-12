@@ -8,6 +8,10 @@
 // instead: GNOME shows a "... is ready" notification, KDE highlights the
 // taskbar entry. SDL and GLFW request attention the same way.
 //
+// The same request also hands the window the focus at launch when the
+// launcher passed an activation token (XDG_ACTIVATION_TOKEN), see
+// activate_linux.go.
+//
 // Like drop_wayland.c, this runs on Gio's wl_display from another thread,
 // so every proxy lives on a private wl_event_queue.
 //
@@ -108,7 +112,9 @@ static const struct {
     void (*done)(void *, struct wl_proxy *, const char *);
 } snv_xa_token_listener = {snv_xa_token_done};
 
-void snv_wl_request_attention(void *display, void *surface) {
+// snv_wl_activate activates surface with token, or with a token of its own
+// (which only requests attention) when token is NULL.
+static void snv_wl_activate(void *display, void *surface, const char *token) {
     struct wl_display *dpy = display;
     struct snv_xa s;
     memset(&s, 0, sizeof(s));
@@ -134,24 +140,28 @@ void snv_wl_request_attention(void *display, void *surface) {
     wl_registry_add_listener(registry, &snv_xa_registry_listener, &s);
 
     if (wl_display_roundtrip_queue(dpy, queue) >= 0 && s.activation != NULL) {
-        struct wl_proxy *token = wl_proxy_marshal_constructor(
-            s.activation, SNV_XA_GET_ACTIVATION_TOKEN,
-            &snv_xdg_activation_token_v1_interface, NULL);
         if (token != NULL) {
-            wl_proxy_add_listener(token, (void (**)(void))&snv_xa_token_listener, &s);
-            wl_proxy_marshal(token, SNV_XAT_SET_SURFACE, surface);
-            wl_proxy_marshal(token, SNV_XAT_COMMIT);
-            for (int i = 0; i < 3 && s.token == NULL; i++) {
-                if (wl_display_roundtrip_queue(dpy, queue) < 0) {
-                    break;
+            wl_proxy_marshal(s.activation, SNV_XA_ACTIVATE, token, surface);
+        } else {
+            struct wl_proxy *req = wl_proxy_marshal_constructor(
+                s.activation, SNV_XA_GET_ACTIVATION_TOKEN,
+                &snv_xdg_activation_token_v1_interface, NULL);
+            if (req != NULL) {
+                wl_proxy_add_listener(req, (void (**)(void))&snv_xa_token_listener, &s);
+                wl_proxy_marshal(req, SNV_XAT_SET_SURFACE, surface);
+                wl_proxy_marshal(req, SNV_XAT_COMMIT);
+                for (int i = 0; i < 3 && s.token == NULL; i++) {
+                    if (wl_display_roundtrip_queue(dpy, queue) < 0) {
+                        break;
+                    }
                 }
+                if (s.token != NULL) {
+                    wl_proxy_marshal(s.activation, SNV_XA_ACTIVATE, s.token, surface);
+                    free(s.token);
+                }
+                wl_proxy_marshal(req, SNV_XAT_DESTROY);
+                wl_proxy_destroy(req);
             }
-            if (s.token != NULL) {
-                wl_proxy_marshal(s.activation, SNV_XA_ACTIVATE, s.token, surface);
-                free(s.token);
-            }
-            wl_proxy_marshal(token, SNV_XAT_DESTROY);
-            wl_proxy_destroy(token);
         }
         wl_proxy_marshal(s.activation, SNV_XA_DESTROY);
         wl_proxy_destroy(s.activation);
@@ -159,4 +169,12 @@ void snv_wl_request_attention(void *display, void *surface) {
     }
     wl_registry_destroy(registry);
     wl_event_queue_destroy(queue);
+}
+
+void snv_wl_request_attention(void *display, void *surface) {
+    snv_wl_activate(display, surface, NULL);
+}
+
+void snv_wl_activate_token(void *display, void *surface, const char *token) {
+    snv_wl_activate(display, surface, token);
 }
