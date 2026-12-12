@@ -14,19 +14,48 @@
 # identity, simplenvim means it is running with none.
 set -euo pipefail
 
+BUILD_ONLY=false
+if [ "${1:-}" = --build-only ]; then
+  BUILD_ONLY=true
+  shift
+  if [ "$#" -gt 1 ]; then
+    echo "Usage: $0 --build-only [binary]" >&2
+    exit 2
+  fi
+fi
+
+BINARY=""
+if [ "$BUILD_ONLY" = true ] && [ "$#" -eq 1 ]; then
+  case "$1" in
+    /*) BINARY="$1" ;;
+    *)  BINARY="$PWD/$1" ;;
+  esac
+  if [ ! -f "$BINARY" ] || [ ! -x "$BINARY" ]; then
+    echo "Not an executable file: $BINARY" >&2
+    exit 1
+  fi
+fi
+
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 APP="$ROOT/build/SimpleNvimEditor.app"
 BUNDLE_ID="io.github.kgfly.simplenvimeditor"
 
-echo "==> Building"
-mkdir -p "$ROOT/build"
-(cd src && go build -o "$ROOT/build/simplenvim" ./cmd/simplenvim)
+if [ -z "$BINARY" ]; then
+  echo "==> Building"
+  mkdir -p "$ROOT/build"
+  BINARY="$ROOT/build/simplenvim"
+  (cd src && go build -o "$BINARY" ./cmd/simplenvim)
+fi
 
 echo "==> Assembling bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-mv "$ROOT/build/simplenvim" "$APP/Contents/MacOS/simplenvim"
+if [ "$BUILD_ONLY" = true ] && [ "$#" -eq 1 ]; then
+  cp -p "$BINARY" "$APP/Contents/MacOS/simplenvim"
+else
+  mv "$BINARY" "$APP/Contents/MacOS/simplenvim"
+fi
 # Generate AppIcon.icns from the embedded PNG, same as make-dmg.sh does.
 # Without this the bundle has no icon and the Dock falls back to a generic
 # one -- which also happens to be the visible symptom of a missing bundle
@@ -83,6 +112,11 @@ plutil -lint "$APP/Contents/Info.plist"
 echo "==> Signing"
 codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP"
 codesign --verify --strict "$APP"
+
+if [ "$BUILD_ONLY" = true ]; then
+  echo "==> Built $APP"
+  exit 0
+fi
 
 # Launch through LaunchServices. Running the binary directly is what silently
 # breaks dictation, so never do that here.

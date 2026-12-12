@@ -167,6 +167,11 @@ It builds the binary, wraps it in `build/SimpleNvimEditor.app` (generating
 bundle, launches it through LaunchServices, and then prints the bundle
 identity the running process actually got.
 
+To build and sign the app without launching it, use
+`./scripts/run-macos.sh --build-only`. To package an existing executable,
+pass its path after `--build-only`, for example
+`./scripts/run-macos.sh --build-only src/simplenvim`.
+
 `go build && ./simplenvim` still works and is fine for iterating on editor
 logic. What it cannot do is **voice dictation** — and it fails silently, with
 no error and no log line.
