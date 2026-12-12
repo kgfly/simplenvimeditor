@@ -109,6 +109,17 @@ static void makeKeyAndOrderFront(CFTypeRef windowRef) {
 	}
 }
 
+static void activateApp(void) {
+	@autoreleasepool {
+		if (![NSApp isActive]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+		}
+	}
+}
+
 static void makeFirstResponder(CFTypeRef windowRef, CFTypeRef viewRef) {
 	@autoreleasepool {
 		NSWindow *window = (__bridge NSWindow *)windowRef;
@@ -405,6 +416,10 @@ var launched = make(chan struct{})
 // cascadeTopLeftFromPoint.
 var nextTopLeft C.NSPoint
 
+// launchActivated is set once the app has activated itself for its first
+// window. Only accessed on the main thread.
+var launchActivated bool
+
 func windowFor(h C.uintptr_t) *window {
 	return cgo.Handle(h).Value().(*window)
 }
@@ -607,12 +622,18 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 	kmods := convertMods(mods)
 	ks := key.Release
 	unclaimed := false
+	// Option as Meta: keep AppKit from composing the chord (dead keys would
+	// otherwise prefix the next keystroke), unless an IME is composing.
+	optionMeta := bool(keyDown) && macOptionIsMeta.Load() && kmods.Contain(key.ModAlt) &&
+		w.w.EditorState().compose.Start == -1
 	if keyDown {
 		ks = key.Press
-		w.cmdKeys = cmdKeys{eventStr: str, eventMods: kmods, pending: true}
-		C.interpretKeyEvents(w.view, event)
-		unclaimed = w.cmdKeys.pending
-		w.cmdKeys = cmdKeys{}
+		if !optionMeta {
+			w.cmdKeys = cmdKeys{eventStr: str, eventMods: kmods, pending: true}
+			C.interpretKeyEvents(w.view, event)
+			unclaimed = w.cmdKeys.pending
+			w.cmdKeys = cmdKeys{}
+		}
 	}
 	for _, k := range str {
 		if n, ok := convertKey(k); ok {
@@ -627,7 +648,8 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 					// doCommandBySelector already processed the event, unless
 					// AppKit composed text instead (Cmd+Option+1 -> "¡"), in
 					// which case the Cmd chord would otherwise be lost.
-					if !unclaimed || !kmods.Contain(key.ModCommand) {
+					// With optionMeta nothing was interpreted, so deliver it here.
+					if !optionMeta && (!unclaimed || !kmods.Contain(key.ModCommand)) {
 						return
 					}
 				}
@@ -1080,6 +1102,15 @@ func newWindow(win *callbacks, options []Option) {
 		C.makeFirstResponder(window, w.view)
 		// makeKeyAndOrderFront assumes ownership of our window reference.
 		C.makeKeyAndOrderFront(window)
+		if !launchActivated {
+			// applicationDidFinishLaunching's activation is ignored when the
+			// app has no window yet, which is the case for a binary spawned
+			// directly (not through LaunchServices), e.g. from a terminal:
+			// it would start behind the current app. Activate again now that
+			// the first window is on screen.
+			launchActivated = true
+			C.activateApp()
+		}
 	})
 	<-res
 }

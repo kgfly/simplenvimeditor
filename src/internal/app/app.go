@@ -149,6 +149,7 @@ func New(cfg config.Config, nvimArgs []string, options Options) *App {
 		iconColor:  iconColor,
 		numberIcon: numberIcon,
 	}
+	gioapp.SetMacOptionIsMeta(a.policy.AltIsMeta)
 	a.attention.enabled = cfg.Editor.AttentionOnBell
 	a.attention.alwaysNotify = cfg.Editor.AlwaysNotify
 	return a
@@ -236,6 +237,7 @@ func (a *App) runWindow(win *gioapp.Window) (bool, error) {
 					installSideButtons(e)
 					installAppMenu(a.options.Version)
 				})
+				activateOnLaunch(win, e)
 			}
 		case gioapp.ConfigEvent:
 			a.attention.setFocused(e.Config.Focused)
