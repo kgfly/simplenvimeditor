@@ -102,7 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p stage
-          unzip -o incoming/*.zip -d stage
+          # Git Bash on windows-latest has no unzip; 7-Zip is preinstalled.
+          7z x -y -ostage incoming/*.zip
           # Flatten the subdirectory created by the archive step.
           mv stage/simplenvim_*/* stage/ 2>/dev/null || true
           cp src/cmd/simplenvim/icon.ico stage/
