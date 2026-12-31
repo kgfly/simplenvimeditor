@@ -212,7 +212,81 @@ func TestUpdateCommandDefined(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	var nightlyExists int
-	if err := proc.Nvim.Eval("exists(':Snvimupdatenightly')", &nightlyExists); err != nil || nightlyExists != 2 {
-		t.Fatalf("Snvimupdatenightly not defined: %v (%d)", err, nightlyExists)
+	if err := proc.Nvim.Eval("exists(':SnvimUpdateNightly')", &nightlyExists); err != nil || nightlyExists != 2 {
+		t.Fatalf("SnvimUpdateNightly not defined: %v (%d)", err, nightlyExists)
+	}
+}
+
+func TestUpdateCommandsUseOwnMode(t *testing.T) {
+	path, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("nvim not found on PATH")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/latest":
+			_, _ = w.Write([]byte(`{"tag_name":"v9.9.9","assets":[]}`))
+		case "/nightly":
+			_, _ = w.Write([]byte(`[{"tag_name":"nightly-20990101","assets":[]}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	proc, err := nvimproc.Spawn(path, []string{"-u", "NONE", "-n"}, nil, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = proc.Nvim.Close()
+		<-proc.Exited
+	})
+
+	a := &App{
+		proc:            proc,
+		options:         Options{Version: "1.0.0"},
+		versionCheckURL: srv.URL + "/latest",
+		nightlyCheckURL: srv.URL + "/nightly",
+	}
+	a.installUpdateCmd()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var stable, nightly int
+		err = proc.Nvim.Eval("exists(':SnvimUpdate')", &stable)
+		if err == nil && stable == 2 {
+			if err = proc.Nvim.Eval("exists(':SnvimUpdateNightly')", &nightly); err == nil && nightly == 2 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("update commands not defined: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := proc.Nvim.ExecLua(`vim.fn.confirm = function(msg) _G.snv_prompt = msg; return 2 end`, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	runPrompt := func(cmd string) string {
+		t.Helper()
+		if _, err := proc.Nvim.Exec(cmd, true); err != nil {
+			t.Fatalf(":%s: %v", cmd, err)
+		}
+		var prompt string
+		if err := proc.Nvim.ExecLua("return _G.snv_prompt", &prompt); err != nil {
+			t.Fatal(err)
+		}
+		return prompt
+	}
+
+	prompt := runPrompt(updateCmd)
+	if !strings.Contains(prompt, "v9.9.9") || strings.Contains(prompt, "nightly") {
+		t.Fatalf("SnvimUpdate prompt = %q, want official release", prompt)
+	}
+	prompt = runPrompt(updateNightlyCmd)
+	if !strings.Contains(prompt, "nightly-20990101") || strings.Contains(prompt, "v9.9.9") {
+		t.Fatalf("SnvimUpdateNightly prompt = %q, want nightly build", prompt)
 	}
 }

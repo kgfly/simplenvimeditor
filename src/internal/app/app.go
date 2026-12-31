@@ -75,7 +75,7 @@ type App struct {
 	iconColor string
 	// numberIcon says whether Run numbers this instance; see startupIcon.
 	numberIcon bool
-	// slot is the instance number, which :Snvimslot can change; see slotcmd.go.
+	// slot is the instance number, which :SnvimSlot can change; see slotcmd.go.
 	slot slotState
 	// versionCheckURL and nightlyCheckURL override GitHub URLs in tests;
 	// see versioncmd.go.
