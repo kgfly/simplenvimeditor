@@ -209,6 +209,20 @@ func (a *App) installUpdateCmd() {
 	a.proc.ExecLua(updateCmdLua)
 }
 
+func (a *App) currentUpdateKind() (updateKind, error) {
+	if a.updateKindFn != nil {
+		return a.updateKindFn()
+	}
+	return platformUpdateKind()
+}
+
+func (a *App) applyDownloadedUpdate(kind updateKind, assetPath, version, tempDir string) error {
+	if a.updateInstallFn != nil {
+		return a.updateInstallFn(a, kind, assetPath, version, tempDir)
+	}
+	return installUpdate(a, kind, assetPath, version, tempDir)
+}
+
 func (a *App) runUpdate(mode string) {
 	defer a.updating.Store(false)
 
@@ -225,7 +239,7 @@ func (a *App) runUpdate(mode string) {
 		return
 	}
 
-	kind, err := platformUpdateKind()
+	kind, err := a.currentUpdateKind()
 	if err != nil {
 		a.notifyLua(cmdName+": "+err.Error(), true)
 		return
@@ -249,7 +263,7 @@ func (a *App) runUpdate(mode string) {
 	}
 
 	a.notifyLua(cmdName+": downloaded "+asset.Name, false)
-	err = installUpdate(a, kind, assetPath, latest, tempDir)
+	err = a.applyDownloadedUpdate(kind, assetPath, latest, tempDir)
 	if errors.Is(err, errUpdateHandedOff) {
 		// A detached helper owns tempDir and will clean it up.
 		return

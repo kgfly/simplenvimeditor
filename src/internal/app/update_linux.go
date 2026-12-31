@@ -93,6 +93,10 @@ func installLinuxTarball(assetPath, tempDir string) error {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
+	return installLinuxTarballTo(assetPath, tempDir, exe)
+}
+
+func installLinuxTarballTo(assetPath, tempDir, exe string) error {
 	extracted := filepath.Join(tempDir, "simplenvim.new")
 	if err := extractTarballBinary(assetPath, extracted); err != nil {
 		return err

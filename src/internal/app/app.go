@@ -88,6 +88,9 @@ type App struct {
 	closingForUpdate atomic.Bool
 	// updating is set while :SnvimUpdate is running.
 	updating atomic.Bool
+	// updateKindFn and updateInstallFn are test hooks for runUpdate.
+	updateKindFn    func() (updateKind, error)
+	updateInstallFn func(*App, updateKind, string, string, string) error
 	// titlePrefix, e.g. "re1 ", is prepended to the window title when
 	// editor.title_prefix is enabled; see titlePrefix.
 	titlePrefix string
