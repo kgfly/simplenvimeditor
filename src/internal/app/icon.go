@@ -92,7 +92,7 @@ func setAppIdentity(color string) {
 }
 
 // retagWindow gives the window the desktop identity of icon after
-// :Simplenvimslot renumbered it; setWindowIcon has already changed the icon
+// :Snvimslot renumbered it; setWindowIcon has already changed the icon
 // itself.
 func retagWindow(win *gioapp.Window, view any, icon string) {
 	switch runtime.GOOS {

@@ -368,8 +368,12 @@ const (
 	WM_NCHITTEST             = 0x0084
 	WM_NCCALCSIZE            = 0x0083
 	WM_PAINT                 = 0x000F
+	WM_NCPOINTERUPDATE       = 0x0241
+	WM_NCPOINTERDOWN         = 0x0242
+	WM_NCPOINTERUP           = 0x0243
 	WM_POINTERCAPTURECHANGED = 0x024C
 	WM_POINTERDOWN           = 0x0246
+	WM_POINTERLEAVE          = 0x024A
 	WM_POINTERUP             = 0x0247
 	WM_POINTERUPDATE         = 0x0245
 	WM_POINTERWHEEL          = 0x024E
@@ -488,7 +492,6 @@ var (
 	_PeekMessage                  = user32.NewProc("PeekMessageW")
 	_PostMessage                  = user32.NewProc("PostMessageW")
 	_PostQuitMessage              = user32.NewProc("PostQuitMessage")
-	_ReleaseCapture               = user32.NewProc("ReleaseCapture")
 	_RegisterClassExW             = user32.NewProc("RegisterClassExW")
 	_RegisterTouchWindow          = user32.NewProc("RegisterTouchWindow")
 	_ReleaseDC                    = user32.NewProc("ReleaseDC")
@@ -496,7 +499,6 @@ var (
 	_ShowWindow                   = user32.NewProc("ShowWindow")
 	_IsIconic                     = user32.NewProc("IsIconic")
 	_SendMessage                  = user32.NewProc("SendMessageW")
-	_SetCapture                   = user32.NewProc("SetCapture")
 	_SetCursor                    = user32.NewProc("SetCursor")
 	_SetClipboardData             = user32.NewProc("SetClipboardData")
 	_SetForegroundWindow          = user32.NewProc("SetForegroundWindow")
@@ -971,11 +973,6 @@ func PostMessage(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) error 
 	return nil
 }
 
-func ReleaseCapture() bool {
-	r, _, _ := _ReleaseCapture.Call()
-	return r != 0
-}
-
 func RegisterClassEx(cls *WndClassEx) (uint16, error) {
 	a, _, err := _RegisterClassExW.Call(uintptr(unsafe.Pointer(cls)))
 	if a == 0 {
@@ -1006,11 +1003,6 @@ func SetFocus(hwnd syscall.Handle) {
 
 func SetThreadDpiAwarenessContext() {
 	_SetThreadDpiAwarenessContext.Call(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-}
-
-func SetCapture(hwnd syscall.Handle) syscall.Handle {
-	r, _, _ := _SetCapture.Call(uintptr(hwnd))
-	return syscall.Handle(r)
 }
 
 func SetClipboardData(format uint32, mem syscall.Handle) error {

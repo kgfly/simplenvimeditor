@@ -7,42 +7,48 @@ import (
 )
 
 // slotCmd is the Nvim command that renumbers this editor's icon.
-const slotCmd = "Simplenvimslot"
+const slotCmd = "Snvimslot"
 
-// RPC methods behind :Simplenvimslot; see slotCmdLua.
+// legacySlotCmd is the earlier name for slotCmd, kept as an alias.
+const legacySlotCmd = "Simplenvimslot"
+
+// RPC methods behind :Snvimslot; see slotCmdLua.
 const (
 	slotCmdMethod     = "simplenvim_slot"
 	slotCmdFreeMethod = "simplenvim_slot_free"
 )
 
-// slotCmdLua defines :Simplenvimslot in Nvim: `:Simplenvimslot 4` takes
-// slot 4 of its color group, `:Simplenvimslot` shows the current one, and
-// Tab completes the free ones. It runs with this client's channel ID as its
-// argument, and leaves alone a command of that name the user already defined.
+// slotCmdLua defines :Snvimslot and its legacy alias :Simplenvimslot in Nvim:
+// `:Snvimslot 4` takes slot 4 of its color group, `:Snvimslot` shows the
+// current one, and Tab completes the free ones. It runs with this client's
+// channel ID as its argument, and leaves alone a command of that name the
+// user already defined.
 const slotCmdLua = `
 local chan = ...
+local names = { '` + slotCmd + `', '` + legacySlotCmd + `' }
 local function define()
-  if vim.fn.exists(':` + slotCmd + `') == 2 then
-    return
+  for _, name in ipairs(names) do
+    if vim.fn.exists(':' .. name) ~= 2 then
+      vim.api.nvim_create_user_command(name, function(o)
+        local ok, r = pcall(vim.rpcrequest, chan, '` + slotCmdMethod + `', o.args)
+        if not ok then
+          r = { err = tostring(r) }
+        end
+        if r.err then
+          vim.notify(r.err, vim.log.levels.ERROR)
+        else
+          vim.notify(r.msg)
+        end
+      end, {
+        nargs = '?',
+        desc = 'Renumber this SimpleNvimEditor icon',
+        complete = function()
+          local ok, r = pcall(vim.rpcrequest, chan, '` + slotCmdFreeMethod + `')
+          return ok and r or {}
+        end,
+      })
+    end
   end
-  vim.api.nvim_create_user_command('` + slotCmd + `', function(o)
-    local ok, r = pcall(vim.rpcrequest, chan, '` + slotCmdMethod + `', o.args)
-    if not ok then
-      r = { err = tostring(r) }
-    end
-    if r.err then
-      vim.notify(r.err, vim.log.levels.ERROR)
-    else
-      vim.notify(r.msg)
-    end
-  end, {
-    nargs = '?',
-    desc = 'Renumber this SimpleNvimEditor icon',
-    complete = function()
-      local ok, r = pcall(vim.rpcrequest, chan, '` + slotCmdFreeMethod + `')
-      return ok and r or {}
-    end,
-  })
 end
 if vim.v.vim_did_enter == 1 then
   define()
@@ -51,7 +57,7 @@ else
 end
 `
 
-// slotState is this editor's place in its color group. The :Simplenvimslot
+// slotState is this editor's place in its color group. The :Snvimslot
 // handlers change it from RPC goroutines and layout applies the change to
 // the window.
 type slotState struct {
@@ -70,7 +76,7 @@ func (s *slotState) init(color string, n int) {
 	s.mu.Unlock()
 }
 
-// renumber runs `:Simplenvimslot arg`: an empty arg reports the current
+// renumber runs `:Snvimslot arg`: an empty arg reports the current
 // slot, a number from 1 to maxSlot moves to that slot if it is free. It
 // returns the message for the user and whether it is an error.
 func (s *slotState) renumber(arg string) (msg string, failed bool) {
@@ -159,7 +165,7 @@ func compactRanges(ns []int) string {
 	return strings.Join(parts, " ")
 }
 
-// takeChange returns the group and the new slot if :Simplenvimslot moved
+// takeChange returns the group and the new slot if :Snvimslot moved
 // this editor since the last call.
 func (s *slotState) takeChange() (color string, n int, ok bool) {
 	s.mu.Lock()
@@ -171,7 +177,7 @@ func (s *slotState) takeChange() (color string, n int, ok bool) {
 	return s.color, s.n, true
 }
 
-// installSlotCmd serves the :Simplenvimslot requests and defines the
+// installSlotCmd serves the :Snvimslot requests and defines the
 // command in Nvim.
 func (a *App) installSlotCmd() {
 	_ = a.proc.HandleRequest(slotCmdMethod, func(arg string) (map[string]string, error) {
@@ -188,7 +194,7 @@ func (a *App) installSlotCmd() {
 	a.proc.ExecLua(slotCmdLua)
 }
 
-// applySlot shows a slot taken with :Simplenvimslot in the icon and title.
+// applySlot shows a slot taken with :Snvimslot in the icon and title.
 func (a *App) applySlot() {
 	color, n, ok := a.slot.takeChange()
 	if !ok {

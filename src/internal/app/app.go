@@ -54,6 +54,9 @@ type App struct {
 	fonts render.Fonts
 	state *uistate.State
 	proc  *nvimproc.Process
+	// procMu guards proc only for reads from background update/helper
+	// goroutines; the UI goroutine owns the rest of its accesses.
+	procMu sync.Mutex
 
 	// winMu guards win, which pumpRedraw reads from its own goroutine and
 	// Run replaces when a window has to be reopened.
@@ -72,8 +75,22 @@ type App struct {
 	iconColor string
 	// numberIcon says whether Run numbers this instance; see startupIcon.
 	numberIcon bool
-	// slot is the instance number, which :Simplenvimslot can change; see slotcmd.go.
+	// slot is the instance number, which :Snvimslot can change; see slotcmd.go.
 	slot slotState
+	// versionCheckURL and nightlyCheckURL override GitHub URLs in tests;
+	// see versioncmd.go.
+	versionCheckURL string
+	nightlyCheckURL string
+	// instanceDir overrides the per-user instance registry in tests; see update_ipc.go.
+	instanceDir      string
+	instanceID       string
+	instanceMu       sync.Mutex
+	closingForUpdate atomic.Bool
+	// updating is set while :SnvimUpdate is running.
+	updating atomic.Bool
+	// updateKindFn and updateInstallFn are test hooks for runUpdate.
+	updateKindFn    func() (updateKind, error)
+	updateInstallFn func(*App, updateKind, string, string, string) error
 	// titlePrefix, e.g. "re1 ", is prepended to the window title when
 	// editor.title_prefix is enabled; see titlePrefix.
 	titlePrefix string
@@ -133,6 +150,9 @@ type Options struct {
 	Slot int
 	// Version is shown in the macOS "About SimpleNvimEditor" panel.
 	Version string
+	// LaunchArgs are the original command-line arguments, used to relaunch
+	// after a Windows update.
+	LaunchArgs []string
 }
 
 // New creates an App that starts Nvim with the given arguments (may be empty).
@@ -161,6 +181,8 @@ func New(cfg config.Config, nvimArgs []string, options Options) *App {
 // A window that the platform closed while Nvim was still asking about
 // unsaved buffers is replaced rather than accepted; see quit.
 func (a *App) Run(win *gioapp.Window) error {
+	stopInstances := a.startInstanceWatcher()
+	defer stopInstances()
 	setOpenFileWake(a.invalidate)
 	defer setOpenFileWake(nil)
 	setCloseRequestWake(a.invalidate)
@@ -665,8 +687,10 @@ func (a *App) startNvim() {
 		// error-toast widget in a later phase).
 		panic(err)
 	}
-	a.proc = proc
+	a.setProc(proc)
 	a.installSlotCmd()
+	a.installVersionCmd()
+	a.installUpdateCmd()
 	a.installRowViews()
 	go a.pumpRedraw()
 	if a.attention.enabled {

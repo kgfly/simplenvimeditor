@@ -16,8 +16,10 @@ builds are wired up). Every `go` command below assumes you've `cd`ed into
 `src/` first.
 
 **Patched Gio:** `src/go.mod` replaces `gioui.org` with a copy of Gio v0.10.3
-in [`src/third_party/gio`](../src/third_party/gio), carrying three fixes that
-upstream doesn't have yet. In `app/os_windows.go`, `WM_SYSCHAR` and
+in [`src/third_party/gio`](../src/third_party/gio), carrying several fixes that
+upstream doesn't have yet (including Windows pointer event classification and
+implicit pointer capture, which keep mouse drag selection aligned in the
+client area). In `app/os_windows.go`, `WM_SYSCHAR` and
 `WM_SYSCOMMAND`/`SC_KEYMENU` are consumed instead of falling through to
 `DefWindowProc`: `TranslateMessage` turns every Alt chord into a `WM_SYSCHAR`,
 and default processing answers it with the system alert sound (the beep heard

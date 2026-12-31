@@ -352,6 +352,33 @@ func (p *Process) RequestQuit() {
 	})
 }
 
+// RequestQuitForUpdate asks Nvim to quit for an update, honoring unsaved
+// buffers. It never force-kills; the returned channel receives a value if
+// the user canceled (or Nvim otherwise stayed alive) so the updater can
+// abort. If Nvim exits, the channel is simply never signaled.
+func (p *Process) RequestQuitForUpdate() <-chan struct{} {
+	canceled := make(chan struct{}, 1)
+	// Queue like RequestQuit so the request lands after pending input, and
+	// run the blocking command off the queue so the user's answer can get
+	// through it.
+	p.cmds.push(func() {
+		go func() {
+			_ = p.Nvim.Command("confirm qa")
+			select {
+			case <-p.Exited:
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+			select {
+			case <-p.Exited:
+			default:
+				canceled <- struct{}{}
+			}
+		}()
+	})
+	return canceled
+}
+
 // forceQuitUnlessPrompting kills Nvim unless it is blocked waiting for the
 // user -- a "Save changes?" or hit-enter prompt, which the user can answer
 // and which must not be destroyed along with their unsaved work.
