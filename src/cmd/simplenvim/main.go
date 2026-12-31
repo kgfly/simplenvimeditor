@@ -18,6 +18,14 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) >= 3 && os.Args[1] == editorapp.UpdateHelperFlag {
+		if err := editorapp.RunUpdateHelper(os.Args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "simplenvim: update helper: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	opts, err := cli.Parse(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "simplenvim: %v\n", err)
@@ -46,7 +54,12 @@ func main() {
 		cfg.Nvim.Command = opts.NvimPath
 	}
 
-	a := editorapp.New(cfg, opts.NvimArgs, editorapp.Options{Maximized: opts.Maximized, Slot: opts.Slot, Version: version})
+	a := editorapp.New(cfg, opts.NvimArgs, editorapp.Options{
+		Maximized:  opts.Maximized,
+		Slot:       opts.Slot,
+		Version:    version,
+		LaunchArgs: append([]string(nil), os.Args[1:]...),
+	})
 
 	// Subscribe to "open this document" requests from the desktop
 	// environment before the event loop starts. On macOS the request for

@@ -70,7 +70,7 @@ func setWindowIcon(view any, color string) {
 		(*C.ulong)(unsafe.Pointer(&data[0])), C.int(len(data)))
 
 	// Docks that match windows to .desktop files by WM_CLASS show that
-	// file's icon, so an icon changed after startup (by :Simplenvimslot)
+	// file's icon, so an icon changed after startup (by :Snvimslot)
 	// needs a new class. Compared with gioapp.ID, the class the window was
 	// created with, because retagWindow updates that only after this call.
 	if id := appID(color); id != gioapp.ID {

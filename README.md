@@ -248,9 +248,12 @@ On Linux, whether a focused window shows an alert depends on the desktop.
 Use `--maximized` to start with a maximized window, or `--nvim <path>` to use
 a specific Neovim executable. `--version` (or `-v`) prints the version and
 exits; on macOS, where the app is usually not on `$PATH`, the version is also
-shown under **SimpleNvimEditor → About SimpleNvimEditor**. File arguments are forwarded to Neovim. Put
-`--` before Neovim flags or commands so SimpleNvimEditor does not interpret
-them as its own options:
+shown under **SimpleNvimEditor → About SimpleNvimEditor**. Inside a running
+editor, `:Snvimcheckversion` prints the current installed version, the latest
+official release, and the latest nightly build on GitHub. File arguments are
+forwarded to Neovim. Put `--` before Neovim
+flags or commands so SimpleNvimEditor does not interpret them as its own
+options:
 
 ```sh
 simplenvim --maximized -- -c term -c 'edit ~/todo.txt'
@@ -308,14 +311,39 @@ brown, `bk` black, `wh` white and `gy` gray. Editors without
 `SIMPLENVIM_BG_*` keep their plain title. The prefix also shows wherever the
 OS shows the window title, such as the taskbar, Alt-Tab and Mission Control.
 
-To change the number of a running editor, run `:Simplenvimslot <n>` in it,
-e.g. `:Simplenvimslot 4` The number must be 1 to 99. The icon and title prefix switch to the new
+To change the number of a running editor, run `:Snvimslot <n>` in it,
+e.g. `:Snvimslot 4` The number must be 1 to 99. The icon and title prefix switch to the new
 number, the color stays the same, and the old number is freed right away. A number another editor of the same color already uses is refused.
-`:Simplenvimslot` alone shows the current number and the free ones (runs
-shortened, e.g. `1 2 4-99`), and Tab after `:Simplenvimslot ` completes the
+`:Snvimslot` alone shows the current number and the free ones (runs
+shortened, e.g. `1 2 4-99`), and Tab after `:Snvimslot ` completes the
 free numbers. Editors without `SIMPLENVIM_BG_*` aren't numbered, so
-`:Simplenvimslot` only reports that. If your own config already defines
-`:Simplenvimslot`, yours is kept.
+`:Snvimslot` only reports that. If your own config already defines
+`:Snvimslot`, yours is kept.
+
+To check the version of the running editor, the latest official release, and
+the latest nightly build published on GitHub, run `:Snvimcheckversion`:
+
+```
+:Snvimcheckversion
+Snvimcheckversion: current version 1.2.3; latest official release v1.3.0; latest nightly build nightly-20261230
+```
+
+It works on Linux, macOS, and Windows.
+
+To update to the latest official release, run `:SnvimUpdate`. To update to the
+latest nightly pre-release for testing, run `:Snvimupdatenightly`. Both ask
+for confirmation, download the matching package for your OS and architecture,
+verify its SHA-256 checksum, and install it. They can replace each other's
+install in either direction: `:SnvimUpdate` can replace a nightly build with
+the official release, and `:Snvimupdatenightly` can replace an official
+release with the latest nightly. On Linux, installing a nightly over an
+official release is handled as a package downgrade.
+
+On Linux and macOS the running editor keeps its current version until
+restarted. On Windows all SimpleNvimEditor windows are closed gracefully one
+at a time first, so any unsaved buffers still show Neovim's normal save
+prompt. If any window cancels that prompt, the update is aborted. After the
+Windows installer finishes, SimpleNvimEditor is relaunched.
 
 To start an editor with a given number, pass `--slot <n>`. If another editor
 of the same color already has that number, it exits with an error instead of
@@ -331,13 +359,13 @@ Platform notes:
 - **macOS:** the Dock icon changes while the app runs. A pinned Dock tile
   shows the default icon when the app isn't running.
 - **Windows:** each color and number gets its own taskbar group, and
-  `:Simplenvimslot` moves the window to the group of its new number.
+  `:Snvimslot` moves the window to the group of its new number.
 - **Linux:** icons other than plain black need the icons and hidden `.desktop`
   entries installed by the `.deb`, `.rpm` or Arch package, because docks and
   panels look them up by app ID (`simplenvim-<color>[-<number>]`). On X11 the
   window icon itself also changes, so window-icon taskbars such as
   xfce4-panel and IceWM show it even without the package. On Wayland an open
-  window's app ID can't change, so `:Simplenvimslot` changes only the title
+  window's app ID can't change, so `:Snvimslot` changes only the title
   prefix there. On FreeBSD and OpenBSD editors aren't numbered.
 
 ## Reporting issues

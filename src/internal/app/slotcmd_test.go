@@ -182,11 +182,28 @@ func TestSlotCommand(t *testing.T) {
 	if color, n, ok := a.slot.takeChange(); !ok || color != group || n != 42 {
 		t.Fatalf("takeChange = %q, %d, %v; want slot 42", color, n, ok)
 	}
-	var free []string
-	if err := proc.Nvim.Eval("getcompletion('"+slotCmd+" ', 'cmdline')", &free); err != nil {
-		t.Fatal(err)
+	if out := run(legacySlotCmd + ""); !strings.Contains(out, group+" 42") {
+		t.Fatalf(":%s printed %q, want current slot 42", legacySlotCmd, out)
 	}
-	if len(free) != maxSlot-1 || free[0] != "1" || free[40] != "41" || free[41] != "43" || free[len(free)-1] != "99" {
-		t.Fatalf("completion = %q", free)
+	if out := run(legacySlotCmd + " 43"); out != slotCmd+": "+group+" 43" {
+		t.Fatalf(":%s 43 printed %q", legacySlotCmd, out)
+	}
+	if color, n, ok := a.slot.takeChange(); !ok || color != group || n != 43 {
+		t.Fatalf("takeChange = %q, %d, %v; want slot 43", color, n, ok)
+	}
+	if out := run(slotCmd + " 42"); out != slotCmd+": "+group+" 42" {
+		t.Fatalf(":%s 42 after legacy alias printed %q", slotCmd, out)
+	}
+	if color, n, ok := a.slot.takeChange(); !ok || color != group || n != 42 {
+		t.Fatalf("takeChange = %q, %d, %v; want slot 42", color, n, ok)
+	}
+	for _, name := range []string{slotCmd, legacySlotCmd} {
+		var free []string
+		if err := proc.Nvim.Eval("getcompletion('"+name+" ', 'cmdline')", &free); err != nil {
+			t.Fatal(err)
+		}
+		if len(free) != maxSlot-1 || free[0] != "1" || free[40] != "41" || free[41] != "43" || free[len(free)-1] != "99" {
+			t.Fatalf("%s completion = %q", name, free)
+		}
 	}
 }
