@@ -11,9 +11,12 @@ import (
 )
 
 // versionCmd is the Nvim command that reports the installed and latest versions.
-const versionCmd = "Snvimcheckversion"
+const versionCmd = "SnvimCheckVersion"
 
-// versionCmdMethod is the RPC method behind :Snvimcheckversion.
+// oldVersionCmd is the earlier lower-case name, kept as an alias.
+const oldVersionCmd = "Snvimcheckversion"
+
+// versionCmdMethod is the RPC method behind :SnvimCheckVersion.
 const versionCmdMethod = "simplenvim_checkversion"
 
 const (
@@ -22,29 +25,31 @@ const (
 	versionCheckTimeout = 10 * time.Second
 )
 
-// versionCmdLua defines :Snvimcheckversion in Nvim. It runs with this
+// versionCmdLua defines :SnvimCheckVersion in Nvim. It runs with this
 // client's channel ID as its argument, and leaves alone a command of that
 // name the user already defined.
 const versionCmdLua = `
 local chan = ...
+local names = { '` + versionCmd + `', '` + oldVersionCmd + `' }
 local function define()
-  if vim.fn.exists(':` + versionCmd + `') == 2 then
-    return
+  for _, name in ipairs(names) do
+    if vim.fn.exists(':' .. name) ~= 2 then
+      vim.api.nvim_create_user_command(name, function()
+        local ok, r = pcall(vim.rpcrequest, chan, '` + versionCmdMethod + `')
+        if not ok then
+          r = { err = tostring(r) }
+        end
+        if r.err then
+          vim.notify(r.err, vim.log.levels.ERROR)
+        else
+          vim.notify(r.msg)
+        end
+      end, {
+        nargs = 0,
+        desc = 'Show this SimpleNvimEditor version and the latest GitHub release',
+      })
+    end
   end
-  vim.api.nvim_create_user_command('` + versionCmd + `', function()
-    local ok, r = pcall(vim.rpcrequest, chan, '` + versionCmdMethod + `')
-    if not ok then
-      r = { err = tostring(r) }
-    end
-    if r.err then
-      vim.notify(r.err, vim.log.levels.ERROR)
-    else
-      vim.notify(r.msg)
-    end
-  end, {
-    nargs = 0,
-    desc = 'Show this SimpleNvimEditor version and the latest GitHub release',
-  })
 end
 if vim.v.vim_did_enter == 1 then
   define()
@@ -60,7 +65,7 @@ func (a *App) installedVersion() string {
 	return a.options.Version
 }
 
-// checkVersion returns the message for :Snvimcheckversion and whether it
+// checkVersion returns the message for :SnvimCheckVersion and whether it
 // should be reported as an error.
 func (a *App) checkVersion() (string, bool) {
 	current := a.installedVersion()
@@ -166,7 +171,7 @@ func githubGetJSON(url, current string, dst any) error {
 	return nil
 }
 
-// installVersionCmd serves the :Snvimcheckversion request and defines the
+// installVersionCmd serves the :SnvimCheckVersion request and defines the
 // command in Nvim.
 func (a *App) installVersionCmd() {
 	_ = a.proc.HandleRequest(versionCmdMethod, func() (map[string]string, error) {

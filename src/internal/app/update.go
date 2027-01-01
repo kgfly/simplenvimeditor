@@ -20,7 +20,8 @@ import (
 
 const (
 	updateCmd          = "SnvimUpdate"
-	updateNightlyCmd   = "Snvimupdatenightly"
+	updateNightlyCmd   = "SnvimUpdateNightly"
+	oldNightlyCmd      = "Snvimupdatenightly"
 	updateInfoMethod   = "simplenvim_update_info"
 	updateStartMethod  = "simplenvim_update_start"
 	updateSumsAsset    = "SHA256SUMS.txt"
@@ -49,7 +50,7 @@ type updateHelperConfig struct {
 	TempDir    string   `json:"temp_dir"`
 }
 
-// updateCmdLua defines :SnvimUpdate and :Snvimupdatenightly in Nvim. The
+// updateCmdLua defines :SnvimUpdate and :SnvimUpdateNightly in Nvim. The
 // confirmation happens in Nvim so it appears in the editor window;
 // downloading and installation run asynchronously on the Go side.
 const updateCmdLua = `
@@ -57,44 +58,48 @@ local chan = ...
 local commands = {
   { name = '` + updateCmd + `', mode = 'stable' },
   { name = '` + updateNightlyCmd + `', mode = 'nightly' },
+  { name = '` + oldNightlyCmd + `', mode = 'nightly' },
 }
+local function make_command(cmd)
+  return function()
+    local ok, info = pcall(vim.rpcrequest, chan, '` + updateInfoMethod + `', cmd.mode)
+    if not ok then
+      vim.notify(cmd.name .. ': ' .. tostring(info), vim.log.levels.ERROR)
+      return
+    end
+    if info.err then
+      vim.notify(info.err, vim.log.levels.ERROR)
+      return
+    end
+    local what = cmd.mode == 'nightly' and 'nightly build' or 'version'
+    local prompt
+    if info.same == '1' then
+      prompt = string.format('last %s has been installed. do you want to reinstall?', what)
+    else
+      prompt = string.format(
+        'current version: %s. last %s: %s. do you want to update to the last %s?',
+        info.current, what, info.latest, what)
+    end
+    if vim.fn.confirm(prompt, '&Yes\n&No', 2) ~= 1 then
+      vim.notify(cmd.name .. ': canceled')
+      return
+    end
+    local ok2, r = pcall(vim.rpcrequest, chan, '` + updateStartMethod + `', cmd.mode)
+    if not ok2 then
+      vim.notify(cmd.name .. ': ' .. tostring(r), vim.log.levels.ERROR)
+      return
+    end
+    if r.err then
+      vim.notify(r.err, vim.log.levels.ERROR)
+    else
+      vim.notify(r.msg)
+    end
+  end
+end
 local function define()
   for _, cmd in ipairs(commands) do
     if vim.fn.exists(':' .. cmd.name) ~= 2 then
-      vim.api.nvim_create_user_command(cmd.name, function()
-        local ok, info = pcall(vim.rpcrequest, chan, '` + updateInfoMethod + `', cmd.mode)
-        if not ok then
-          vim.notify(cmd.name .. ': ' .. tostring(info), vim.log.levels.ERROR)
-          return
-        end
-        if info.err then
-          vim.notify(info.err, vim.log.levels.ERROR)
-          return
-        end
-        local what = cmd.mode == 'nightly' and 'nightly build' or 'version'
-        local prompt
-        if info.same == '1' then
-          prompt = string.format('last %s has been installed. do you want to reinstall?', what)
-        else
-          prompt = string.format(
-            'current version: %s. last %s: %s. do you want to update to the last %s?',
-            info.current, what, info.latest, what)
-        end
-        if vim.fn.confirm(prompt, '&Yes\n&No', 2) ~= 1 then
-          vim.notify(cmd.name .. ': canceled')
-          return
-        end
-        local ok2, r = pcall(vim.rpcrequest, chan, '` + updateStartMethod + `', cmd.mode)
-        if not ok2 then
-          vim.notify(cmd.name .. ': ' .. tostring(r), vim.log.levels.ERROR)
-          return
-        end
-        if r.err then
-          vim.notify(r.err, vim.log.levels.ERROR)
-        else
-          vim.notify(r.msg)
-        end
-      end, {
+      vim.api.nvim_create_user_command(cmd.name, make_command(cmd), {
         nargs = 0,
         desc = 'Update SimpleNvimEditor to the latest GitHub release',
       })
